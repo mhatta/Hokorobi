@@ -44,7 +44,16 @@ subprojects {
         reproducibleFileOrder = true
     }
 
+    // Not those of the checkout, which follow the umask
+    tasks.withType(Jar).configureEach {
+        filePermissions { unix('rw-r--r--') }
+        dirPermissions { unix('rwxr-xr-x') }
+    }
+
     jar {
+        manifest {
+            attributes 'Implementation-Title': project.name, 'Implementation-Version': project.version
+        }
         from(rootProject.file('LICENSE')) { into 'META-INF' }
     }
 

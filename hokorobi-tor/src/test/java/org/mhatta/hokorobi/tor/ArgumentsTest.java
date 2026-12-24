@@ -47,6 +47,13 @@ public class ArgumentsTest {
     }
 
     @Test
+    public void helpAndVersionNeedNoAddress() throws Exception {
+        assertEquals(Arguments.Command.HELP, Arguments.parse(new String[0], DIR).command);
+        assertEquals(Arguments.Command.HELP, Arguments.parse(new String[] {"scan", "--help"}, DIR).command);
+        assertEquals(Arguments.Command.VERSION, Arguments.parse(new String[] {"--version"}, DIR).command);
+    }
+
+    @Test
     public void readsOptions() throws Exception {
         final Path secrets = Files.createTempFile("hokorobi", "");
         final Path auth = Files.createTempFile("hokorobi", "");

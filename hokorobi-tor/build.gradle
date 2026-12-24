@@ -17,6 +17,23 @@ application {
     applicationName = 'hokorobi'
 }
 
+// The release: hokorobi-VERSION.zip, the same bytes for the same source and
+// JDK, whatever the umask of the machine
+distributions {
+    main {
+        distributionBaseName = 'hokorobi'
+        contents {
+            from(rootProject.files('README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY.md'))
+            dirPermissions { unix('rwxr-xr-x') }
+            eachFile { file ->
+                file.permissions { unix(file.relativePath.segments.contains('bin') ? 'rwxr-xr-x' : 'rw-r--r--') }
+            }
+        }
+    }
+}
+
+distTar.enabled = false
+
 // The check against a Tor test network (chutney): see tools/chutney/run.sh
 tasks.register('chutneyCheck', JavaExec) {
     group = 'verification'

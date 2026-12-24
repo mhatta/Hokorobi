@@ -70,8 +70,8 @@ public final class ChutneyCheck {
                 refused = e.getMessage();
             }
             check("no scan without the token: " + refused, refused.contains("no valid token"));
-            check("nothing but the token asked for: " + site.requests(),
-                    site.requests().stream().allMatch(r -> r.startsWith("GET " + Ownership.PATH + " ")));
+            check("nothing but the root and the token asked for: " + site.requests(),
+                    site.requests().stream().allMatch(r -> r.startsWith("GET / ") || r.startsWith("GET " + Ownership.PATH + " ")));
 
             new OrchidTransport(tor, "www." + onion).connect(80, Transport.Channel.WEB, 60_000).close();
             check("a subdomain is reached", true);

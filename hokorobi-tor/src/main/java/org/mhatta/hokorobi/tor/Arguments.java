@@ -19,6 +19,7 @@ final class Arguments {
             Usage: hokorobi token ADDRESS.onion
                    hokorobi scan [options] ADDRESS.onion
                    hokorobi scan [options] http://127.0.0.1:PORT
+                   hokorobi --version
 
             Looks for mistakes that give away who or where an onion service is.  For the
             services you run: "token" prints a file to put on the site, and "scan" checks
@@ -53,7 +54,7 @@ final class Arguments {
         }
     }
 
-    enum Command { HELP, TOKEN, SCAN }
+    enum Command { HELP, VERSION, TOKEN, SCAN }
 
     /* "ADDR:descriptor:x25519:KEY", as in tor's ClientOnionAuthDir */
     private static final Pattern AUTH = Pattern.compile("([a-z2-7]{56}):descriptor:x25519:([A-Za-z2-7]{52})");
@@ -75,6 +76,10 @@ final class Arguments {
         final Arguments a = new Arguments();
         a.dataDir = defaultDataDir;
         if (args.length == 0 || List.of(args).contains("--help") || List.of(args).contains("-h")) {
+            return a;
+        }
+        if (args[0].equals("--version")) {
+            a.command = Command.VERSION;
             return a;
         }
         a.command = switch (args[0]) {

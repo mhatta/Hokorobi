@@ -13,6 +13,7 @@ import java.util.concurrent.TimeoutException;
 import com.subgraph.orchid.OnionServiceConnectException;
 import com.subgraph.orchid.OnionServiceInfo;
 import com.subgraph.orchid.OpenFailedException;
+import com.subgraph.orchid.Tor;
 import com.subgraph.orchid.TorClient;
 import com.subgraph.orchid.logging.Logger;
 
@@ -51,6 +52,7 @@ public final class Main {
             final Arguments a = Arguments.parse(args, defaultDataDir());
             switch (a.command) {
                 case HELP -> out.print(Arguments.USAGE);
+                case VERSION -> out.println("hokorobi " + version() + ", Orchid " + Tor.getVersion());
                 case TOKEN -> token(a, out);
                 case SCAN -> {
                     final Report r = a.local != null ? scanLocal(a) : scanOnion(a);
@@ -67,6 +69,12 @@ public final class Main {
             System.err.println("hokorobi: interrupted");
         }
         return 2;
+    }
+
+    /* From the manifest: there is none when the classes are not in a jar */
+    private static String version() {
+        final String v = Main.class.getPackage().getImplementationVersion();
+        return v == null ? "(unknown version)" : v;
     }
 
     private static Path defaultDataDir() {

@@ -27,7 +27,9 @@ Hokorobi is written in Java and reaches the Tor network through
 
 ## Use
 
-Java 17 or later is needed.
+Java 17 or later is needed.  Unpack `hokorobi-VERSION.zip` from the
+[releases](https://github.com/mhatta/hokorobi/releases) and run
+`bin/hokorobi`, or build it:
 
 ```
 ./gradlew installDist
@@ -113,8 +115,9 @@ real tor in a private test network made by
 To build against an Orchid checkout: `./gradlew build -PorchidDir=../Orchid`.
 `-Pjdk=21` uses another JDK than 17.
 
+How to make a release: [doc/RELEASING.md](doc/RELEASING.md).
+
 ## Licence
 
-BSD-3-Clause, see [LICENSE](LICENSE).  The command also ships `orchid-pow`
-(LGPL-3.0), which solves the puzzle of services under attack; Hokorobi works
-without that jar.
+BSD-3-Clause, see [LICENSE](LICENSE).  The libraries in the release are listed
+in [THIRD-PARTY.md](THIRD-PARTY.md).
