@@ -12,7 +12,7 @@ subprojects {
     apply plugin: 'java-library'
 
     group = 'org.mhatta'
-    version = '0.1.0'
+    version = '0.2.0'
 
     java {
         toolchain {
@@ -22,7 +22,8 @@ subprojects {
 
     repositories {
         // An Orchid that is not on Maven Central yet: ./gradlew
-        // publishToMavenLocal in its checkout.  Nothing else is looked up here.
+        // publishToMavenLocal in its checkout, and its hashes in
+        // gradle/verification-metadata.xml.  Nothing else is looked up here.
         mavenLocal {
             content { includeGroup 'org.mhatta' }
         }
@@ -44,6 +45,11 @@ subprojects {
         reproducibleFileOrder = true
     }
 
+    // Not compressed: the result would depend on the machine's zlib
+    tasks.withType(Zip).configureEach {
+        entryCompression = ZipEntryCompression.STORED
+    }
+
     // Not those of the checkout, which follow the umask
     tasks.withType(Jar).configureEach {
         filePermissions { unix('rw-r--r--') }
@@ -58,6 +64,8 @@ subprojects {
     }
 
     test {
+        // As on a machine with 1 GB: servers that try to fill the memory must not
+        maxHeapSize = '256m'
         testLogging {
             events 'failed'
             exceptionFormat = 'full'

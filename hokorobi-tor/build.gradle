@@ -18,7 +18,7 @@ application {
 }
 
 // The release: hokorobi-VERSION.zip, the same bytes for the same source and
-// JDK, whatever the umask of the machine
+// JDK, whatever the umask and the zlib of the machine
 distributions {
     main {
         distributionBaseName = 'hokorobi'
