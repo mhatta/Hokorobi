@@ -21,6 +21,7 @@ public final class TestSite implements AutoCloseable {
     public static final String WIF = "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ";
 
     private final ServerSocket server;
+    private final Thread acceptor;
     private final Map<String, byte[]> answers = new ConcurrentHashMap<>();
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile byte[] otherHost;
@@ -28,9 +29,9 @@ public final class TestSite implements AutoCloseable {
 
     public TestSite(int port) throws IOException {
         server = new ServerSocket(port, 50, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
-        final Thread t = new Thread(this::serve, "test site");
-        t.setDaemon(true);
-        t.start();
+        acceptor = new Thread(this::serve, "test site");
+        acceptor.setDaemon(true);
+        acceptor.start();
     }
 
     public int port() {
@@ -117,6 +118,12 @@ public final class TestSite implements AutoCloseable {
     @Override
     public void close() throws IOException {
         server.close();
+        try {
+            // Until the thread is out of accept(), it may take one more connection
+            acceptor.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Nothing to find. */
