@@ -1,0 +1,27 @@
+plugins {
+    id 'application'
+}
+
+dependencies {
+    implementation project(':hokorobi-core')
+    implementation "org.mhatta:orchid:${orchidVersion}"
+    // Solves the puzzle of services under attack.  LGPL-3.0: a jar of its
+    // own, found when it is there; Hokorobi works without it.
+    runtimeOnly "org.mhatta:orchid-pow:${orchidVersion}"
+
+    testImplementation project(path: ':hokorobi-core', configuration: 'testSupport')
+}
+
+application {
+    mainClass = 'org.mhatta.hokorobi.tor.Main'
+    applicationName = 'hokorobi'
+}
+
+// The check against a Tor test network (chutney): see tools/chutney/run.sh
+tasks.register('chutneyCheck', JavaExec) {
+    group = 'verification'
+    description = 'Scans an onion service of a running chutney network (-Pchutney.nodes=DIR).'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'org.mhatta.hokorobi.tor.ChutneyCheck'
+    args = [project.findProperty('chutney.nodes') ?: 'chutney/net/nodes']
+}

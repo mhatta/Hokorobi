@@ -1,0 +1,10 @@
+# The chutney network of Hokorobi's integration check: authorities, exits,
+# and one onion service, whose ports run.sh sets.  Tor needs at least 5
+# relays to build onion service circuits.
+Authority = Node(tag="a", authority=1, relay=1, torrc="authority.tmpl")
+ExitRelay = Node(tag="r", relay=1, exit=1, torrc="relay.tmpl")
+HS = Node(tag="h", hs=1, torrc="hs-v3.tmpl")
+
+NODES = Authority.getN(4) + ExitRelay.getN(3) + HS.getN(1)
+
+ConfigureNodes(NODES)

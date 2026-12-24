@@ -1,0 +1,118 @@
+package org.mhatta.hokorobi.http;
+
+import java.net.URI;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.mhatta.hokorobi.Text;
+
+/** An answer to a GET. */
+public final class Response {
+    private static final Pattern CHARSET = Pattern.compile("charset=[\"']?([A-Za-z0-9._:-]{1,40})");
+
+    private final URI url;
+    private final int status;
+    private final List<Map.Entry<String, String>> headers;
+    private final byte[] body;
+    private final boolean truncated;
+
+    Response(URI url, int status, List<Map.Entry<String, String>> headers, byte[] body, boolean truncated) {
+        this.url = url;
+        this.status = status;
+        this.headers = List.copyOf(headers);
+        this.body = body;
+        this.truncated = truncated;
+    }
+
+    public URI url() {
+        return url;
+    }
+
+    public int status() {
+        return status;
+    }
+
+    /** Name (as sent) and value, in the order sent, repeated ones included. */
+    public List<Map.Entry<String, String>> headers() {
+        return headers;
+    }
+
+    /** The first value of a header, or null. */
+    public String header(String name) {
+        final List<String> l = headers(name);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    public List<String> headers(String name) {
+        final List<String> l = new ArrayList<>();
+        for (Map.Entry<String, String> h : headers) {
+            if (h.getKey().equalsIgnoreCase(name)) {
+                l.add(h.getValue());
+            }
+        }
+        return l;
+    }
+
+    public byte[] body() {
+        return body;
+    }
+
+    /** Whether there was more of the body than was read. */
+    public boolean truncated() {
+        return truncated;
+    }
+
+    public boolean isRedirect() {
+        return status >= 300 && status < 400 && header("Location") != null;
+    }
+
+    /** The media type in lower case without parameters, or "". */
+    public String mediaType() {
+        final String t = header("Content-Type");
+        if (t == null) {
+            return "";
+        }
+        final int semi = t.indexOf(';');
+        return Text.lower(semi < 0 ? t : t.substring(0, semi)).strip();
+    }
+
+    public boolean isHtml() {
+        final String t = mediaType();
+        return t.equals("text/html") || t.equals("application/xhtml+xml");
+    }
+
+    /** Whether the body is text, by its type, or by its look if it has none. */
+    public boolean isText() {
+        final String t = mediaType();
+        if (t.isEmpty()) {
+            for (int i = 0; i < Math.min(body.length, 512); i++) {
+                if (body[i] == 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return t.startsWith("text/") || t.endsWith("json") || t.endsWith("xml") || t.endsWith("javascript");
+    }
+
+    public String text() {
+        Charset cs = StandardCharsets.UTF_8;
+        final String t = header("Content-Type");
+        if (t != null) {
+            final Matcher m = CHARSET.matcher(Text.lower(t));
+            if (m.find()) {
+                try {
+                    cs = Charset.forName(m.group(1));
+                } catch (IllegalArgumentException e) {
+                    // not one Java knows
+                }
+            }
+        }
+        return new String(body, cs);
+    }
+}

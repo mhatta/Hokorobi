@@ -1,0 +1,137 @@
+package org.mhatta.hokorobi;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.junit.Test;
+import org.mhatta.hokorobi.http.HttpClient;
+import org.mhatta.hokorobi.report.JsonReport;
+import org.mhatta.hokorobi.report.TextReport;
+
+public class ScannerTest {
+    private static final String HOST = "shop.onion.test";
+
+    private static Report scan(TestSite site, Options o) throws java.io.IOException {
+        final LoopbackTransport t = new LoopbackTransport("127.0.0.1");
+        final Report r = new Report("test");
+        new Scanner(t, o, s -> { }).scan(new HttpClient(t, site.port(), false, HOST, 5000), r);
+        return r;
+    }
+
+    private static Set<String> ids(Report r) {
+        return r.groups().stream().map(g -> g.finding().id()).collect(Collectors.toSet());
+    }
+
+    @Test
+    public void aCleanSiteHasNoFindings() throws Exception {
+        try (TestSite s = TestSite.clean(0, HOST)) {
+            final Report r = scan(s, Options.defaults());
+            assertEquals(TextReport.of(r), List.of(), r.groups());
+            assertNull(r.worst());
+            assertEquals(List.of(), r.notChecked());
+        }
+    }
+
+    @Test
+    public void everyMistakeIsFound() throws Exception {
+        try (TestSite s = TestSite.careless(0, HOST)) {
+            final Options d = Options.defaults();
+            final Report r = scan(s, new Options(d.maxPages(), d.maxImages(), 5000, List.of(), List.of("nowhere", "hanako yamada")));
+            assertEquals(Set.of("web.service-key", "web.exposed-file", "web.phpinfo", "web.mod-status", "web.nginx-status",
+                    "web.other-site", "web.directory-listing", "web.server-signature", "web.clearnet-resource",
+                    "web.clearnet-redirect", "web.cookie-domain", "web.analytics-id", "web.ip-address", "web.private-address",
+                    "web.software", "web.private-key", "web.image-metadata", "own-secret"), ids(r));
+            assertEquals(Severity.HIGH, r.worst());
+
+            // A report repeats no secret
+            for (String text : List.of(TextReport.of(r), JsonReport.of(r))) {
+                assertFalse(text.contains(TestSite.WIF));
+                assertFalse(text.contains("SN1234"));
+                assertFalse(text.toLowerCase(java.util.Locale.ROOT).contains("hanako"));
+                assertFalse(text.contains("DB_PASSWORD"));
+                assertTrue(text.contains("entry 2 of your list"));
+                assertTrue(text.contains("cdn.example.net"));
+                assertTrue(text.contains("fonts.example.net"));
+            }
+            // Links that may change something are left alone
+            assertFalse(s.requests().toString(), s.requests().stream().anyMatch(q -> q.contains("logout")));
+            assertTrue(s.requests().stream().allMatch(q -> q.startsWith("GET ")));
+        }
+    }
+
+    @Test
+    public void aSiteThatAnswersEverythingHasNoExposedFiles() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<title>x</title>");
+            s.raw("404", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>x</title>PATH=/usr/bin <b>hi</b>");
+            assertEquals(Set.of(), ids(scan(s, Options.defaults())));
+        }
+    }
+
+    @Test
+    public void aServerThatHangsUpOnUnknownNamesIsRight() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<title>x</title>").otherHost(HOST, new byte[0]);
+            final Report r = scan(s, Options.defaults());
+            assertEquals(Set.of(), ids(r));
+            assertEquals(List.of(), r.notChecked());
+        }
+    }
+
+    @Test
+    public void whatWasLeftOutIsSaid() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<a href=/1>1</a><a href=/2>2</a><a href=/3>3</a>");
+            final Report r = scan(s, new Options(2, 0, 5000, List.of(), List.of()));
+            assertTrue(r.notChecked().toString(), r.notChecked().contains("2 more page(s): the limit is 2"));
+        }
+    }
+
+    @Test
+    public void aServerThatIsNotThereIsNotClean() throws Exception {
+        final int port;
+        try (TestSite s = new TestSite(0)) {
+            port = s.port();
+        }
+        final LoopbackTransport t = new LoopbackTransport("127.0.0.1");
+        try {
+            new Scanner(t, Options.defaults(), s -> { }).scan(new HttpClient(t, port, false, null, 2000), new Report("test"));
+            throw new AssertionError("a report on nothing");
+        } catch (java.io.IOException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("could not be read"));
+        }
+    }
+
+    @Test
+    public void onlyLoopbackIsReachedDirectly() {
+        for (String h : List.of("192.168.0.1", "example.com", "127.0.0.1.example.com", "0.0.0.0")) {
+            try {
+                new LoopbackTransport(h);
+                throw new AssertionError(h);
+            } catch (IllegalArgumentException e) {
+                // as it should be
+            }
+        }
+    }
+
+    @Test
+    public void tokensDifferByHostAndInstallation() throws Exception {
+        final Ownership a = new Ownership(new byte[32]);
+        assertEquals(a.code("A.onion"), a.code("a.onion"));
+        assertFalse(a.code("a.onion").equals(a.code("b.onion")));
+        assertFalse(a.code("a.onion").equals(new Ownership(new byte[] {1}).code("a.onion")));
+        try (TestSite s = new TestSite(0)) {
+            final HttpClient http = new HttpClient(new LoopbackTransport("127.0.0.1"), s.port(), false, null, 2000);
+            assertFalse(a.isProven(http, "a.onion"));
+            s.html(Ownership.PATH, a.code("a.onion") + "\n");
+            assertTrue(a.isProven(http, "a.onion"));
+            assertFalse(a.isProven(http, "b.onion"));
+        }
+    }
+}

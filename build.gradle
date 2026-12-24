@@ -1,0 +1,57 @@
+// Hokorobi: looks for mistakes that give away who or where an onion service is.
+//
+//   hokorobi-core  the checks; knows nothing of Tor
+//   hokorobi-tor   the way to onion services (Orchid) and the command line
+
+ext {
+    orchidVersion = '3.5.0'
+    jsoupVersion = '1.24.1'
+}
+
+subprojects {
+    apply plugin: 'java-library'
+
+    group = 'org.mhatta'
+    version = '0.1.0'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of((findProperty('jdk') ?: '17') as int)
+        }
+    }
+
+    repositories {
+        // An Orchid that is not on Maven Central yet: ./gradlew
+        // publishToMavenLocal in its checkout.  Nothing else is looked up here.
+        mavenLocal {
+            content { includeGroup 'org.mhatta' }
+        }
+        mavenCentral()
+    }
+
+    dependencies {
+        testImplementation 'junit:junit:4.13.2'
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 17
+        options.compilerArgs += ['-Xlint:all,-serial,-processing']
+    }
+
+    tasks.withType(AbstractArchiveTask).configureEach {
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+
+    jar {
+        from(rootProject.file('LICENSE')) { into 'META-INF' }
+    }
+
+    test {
+        testLogging {
+            events 'failed'
+            exceptionFormat = 'full'
+        }
+    }
+}

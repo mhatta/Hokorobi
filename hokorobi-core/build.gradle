@@ -1,0 +1,17 @@
+dependencies {
+    implementation "org.jsoup:jsoup:${jsoupVersion}"
+}
+
+// TestSite, the server with every mistake, is used by hokorobi-tor as well
+configurations {
+    testSupport
+}
+
+tasks.register('testSupportJar', Jar) {
+    archiveClassifier = 'tests'
+    from sourceSets.test.output
+}
+
+artifacts {
+    testSupport testSupportJar
+}
