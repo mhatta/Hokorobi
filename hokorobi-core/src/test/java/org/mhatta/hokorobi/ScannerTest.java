@@ -84,6 +84,51 @@ public class ScannerTest {
         }
     }
 
+    /** Port 80 is the first site, 443 the second. */
+    private static Transport ports(TestSite http, TestSite https) {
+        final Transport t = new LoopbackTransport("127.0.0.1");
+        return new Transport() {
+            @Override
+            public String host() {
+                return HOST;
+            }
+
+            @Override
+            public boolean hasPorts() {
+                return false;
+            }
+
+            @Override
+            public java.net.Socket connect(int port, Channel channel, int timeoutMillis) throws java.io.IOException {
+                return t.connect(port == 443 ? https.port() : http.port(), channel, timeoutMillis);
+            }
+        };
+    }
+
+    @Test
+    public void followsASiteToHttpsButToNoOtherHost() throws Exception {
+        try (TestSite http = new TestSite(0); TestSite https = new TestSite(0)) {
+            final Scanner s = new Scanner(ports(http, https), Options.defaults(), x -> { });
+            http.html("/", "<title>x</title>");
+            assertFalse(s.findWeb().isTls());
+            http.raw("/", "HTTP/1.1 301 Moved\r\nLocation: https://" + HOST + "/\r\nContent-Length: 0\r\n\r\n");
+            assertTrue(s.findWeb().isTls());
+            for (String to : List.of("https://example.com/", "/index.html", "https://www." + HOST + "/")) {
+                http.raw("/", "HTTP/1.1 301 Moved\r\nLocation: " + to + "\r\nContent-Length: 0\r\n\r\n");
+                assertFalse(to, s.findWeb().isTls());
+            }
+        }
+    }
+
+    @Test
+    public void aSiteThatMovedIsNotReportedAsChecked() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            s.raw("/", "HTTP/1.1 301 Moved\r\nLocation: https://www." + HOST + "/\r\nContent-Length: 0\r\n\r\n");
+            final Report r = scan(s, Options.defaults());
+            assertTrue(r.notChecked().toString(), r.notChecked().toString().contains("it redirects to https://www." + HOST));
+        }
+    }
+
     @Test
     public void whatWasLeftOutIsSaid() throws Exception {
         try (TestSite s = new TestSite(0)) {

@@ -89,7 +89,8 @@ programs.
 - Pages behind a login, forms, and pages that JavaScript makes are not read.
 - IPv6 addresses, and metadata in WebP, PDF and video files, are not looked at.
 - SSH host keys are not read, only the version.
-- Only one web server is scanned: port 80, or 443 if there is no 80.
+- Only one web server is scanned: port 80, or 443 if there is no 80 or it only
+  redirects to 443.
 - A service without a web server cannot be scanned: there is nowhere to put
   the token.
 - There is no option for bridges yet.

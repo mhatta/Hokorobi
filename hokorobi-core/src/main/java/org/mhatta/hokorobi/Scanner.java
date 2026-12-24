@@ -1,6 +1,7 @@
 package org.mhatta.hokorobi;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Consumer;
@@ -19,6 +20,7 @@ import org.mhatta.hokorobi.check.Secrets;
 import org.mhatta.hokorobi.check.ServerStatus;
 import org.mhatta.hokorobi.check.Software;
 import org.mhatta.hokorobi.http.HttpClient;
+import org.mhatta.hokorobi.http.Response;
 
 /** Runs the checks on one target. */
 public final class Scanner {
@@ -37,11 +39,17 @@ public final class Scanner {
         this.progress = progress;
     }
 
-    /** The target's web server: port 80, or 443 if there is no 80. */
+    /**
+     * The target's web server: port 80, or 443 if there is no 80 or if all
+     * that 80 does is to send visitors there.
+     */
     public HttpClient findWeb() throws IOException {
         try {
+            final HttpClient http = new HttpClient(transport, 80, false, null, options.timeoutMillis());
             transport.connect(80, Transport.Channel.WEB, options.timeoutMillis()).close();
-            return new HttpClient(transport, 80, false, null, options.timeoutMillis());
+            if (!sendsToHttps(http)) {
+                return http;
+            }
         } catch (Transport.ConnectFailure e) {
             if (e.kind() == Transport.ConnectFailure.Kind.UNREACHABLE) {
                 throw e;
@@ -49,6 +57,20 @@ public final class Scanner {
         }
         transport.connect(443, Transport.Channel.WEB, options.timeoutMillis()).close();
         return new HttpClient(transport, 443, true, null, options.timeoutMillis());
+    }
+
+    private boolean sendsToHttps(HttpClient http) {
+        try {
+            final Response r = http.get("/", 1024);
+            if (!r.isRedirect()) {
+                return false;
+            }
+            final URI to = r.url().resolve(r.header("Location"));
+            return "https".equalsIgnoreCase(to.getScheme()) && transport.host().equalsIgnoreCase(to.getHost())
+                    && (to.getPort() == -1 || to.getPort() == 443);
+        } catch (IOException | IllegalArgumentException e) {
+            return false; // the scan of port 80 will tell
+        }
     }
 
     /**

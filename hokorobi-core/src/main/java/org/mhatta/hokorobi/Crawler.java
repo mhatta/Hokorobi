@@ -61,6 +61,9 @@ final class Crawler {
             if (r == null) {
                 continue;
             }
+            if (read == 1 && r.isRedirect()) {
+                noteMove(r);
+            }
             for (Link l : linksOf(r)) {
                 site.add(l);
                 final String next = pathIfOwn(l.to());
@@ -91,6 +94,14 @@ final class Crawler {
             return r;
         } catch (IOException e) {
             throw new IOException("the site could not be read: " + e.getMessage(), e);
+        }
+    }
+
+    /* To another of the target's own addresses: the crawl does not follow, and the report must not look complete */
+    private void noteMove(Response r) {
+        final URI to = resolve(r.url(), r.header("Location"));
+        if (to != null && site.isOwnHost(to.getHost()) && pathIfOwn(to) == null) {
+            report.notChecked("the site itself: it redirects to " + to + "; scan that address");
         }
     }
 
