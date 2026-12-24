@@ -81,8 +81,24 @@ has been made yet, so there is nothing to undo.
 
 ## Live test
 
-By hand, over the real Tor network, with an onion service of your own.  Use
-the zip that will be published:
+Over the real Tor network, with an onion service of your own, and with the zip
+that will be published.  `tools/live-test.sh` does all of the table below:
+
+```sh
+echo youraddress.onion > /tmp/address
+tools/live-test.sh --address-file /tmp/address --webroot server:/var/www/site --sudo \
+    --access-log /var/log/apache2/access.log --secrets-file secrets --bridges-file bridges \
+    hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
+```
+
+Without `server:` the site is on this machine.  `--sudo` is needed only if you
+may not write to the directory yourself; over ssh, sudo must not ask for a
+password.  The script puts the token and two harmless files on the site and
+deletes them at the end.  It must end in "0 failed, 0 left out"; read what it
+prints under "See whether you expect this".  `tools/live-test.sh --help` tells
+the rest.
+
+By hand, it is this:
 
 ```sh
 unzip -d /tmp/hokorobi-live hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
