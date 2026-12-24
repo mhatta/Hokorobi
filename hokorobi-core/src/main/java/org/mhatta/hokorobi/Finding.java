@@ -7,7 +7,7 @@ import java.util.Objects;
  *
  * <p>Reports get passed around, so a finding never repeats a secret: it says
  * that a key, a position or a personal name is there and where, not what it
- * is.
+ * is.  {@link Report#add} sees to the strings the operator listed.
  *
  * @param id       the stable name of the check, such as {@code web.mod-status}
  * @param severity how much it matters
@@ -20,9 +20,12 @@ public record Finding(String id, Severity severity, String title, String where, 
     public Finding {
         Objects.requireNonNull(id);
         Objects.requireNonNull(severity);
-        title = Text.clean(title, 200);
-        where = Text.clean(where, 300);
-        evidence = Text.clean(evidence, 300);
         Objects.requireNonNull(advice);
+    }
+
+    /** Masked first and cut after: half a secret would no longer be recognized. */
+    Finding fitForReport(Masker m) {
+        return new Finding(id, severity, Text.clean(m.mask(title), 200), Text.clean(m.mask(where), 300),
+                Text.clean(m.mask(evidence), 300), advice);
     }
 }

@@ -35,7 +35,7 @@ public class HttpClientTest {
         assertEquals("abc", read("HTTP/1.0 200 OK\n\nabc", 3).text());
         assertFalse(read("HTTP/1.0 200 OK\n\nabc", 3).truncated());
         assertTrue(read("HTTP/1.0 200 OK\n\nabcd", 3).truncated());
-        assertTrue(read("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc", 100).truncated());
+        assertTrue(read("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc", 100).broken());
         assertArrayEquals(new byte[0], read("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nabc", 100).body());
     }
 

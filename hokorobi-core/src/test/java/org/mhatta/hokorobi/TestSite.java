@@ -131,7 +131,8 @@ public final class TestSite implements AutoCloseable {
         return new TestSite(port)
                 .html("/", "<title>Clean</title><link rel=stylesheet href=/s.css><a href=/about>about</a>"
                         + "<img src=/i.jpg><a href='https://www.torproject.org/'>a link is fine</a>")
-                .html("/about", "<title>About</title>jQuery version 3.4.1.0 and v10.20.30.40")
+                .html("/about", "<title>About</title>jQuery version 3.4.1.0 and v10.20.30.40, at 12:34:56, std::dead::beef, ::1,"
+                        + " 2001:db8::1, 00:1a:2b:3c:4d:5e, a phpMyAdmin and Munin :: how-to")
                 .put("/s.css", "Content-Type: text/css\r\nServer: nginx\r\n", "body{background:url(/i.jpg)}".getBytes(StandardCharsets.UTF_8))
                 .put("/i.jpg", "Content-Type: image/jpeg\r\n", new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xD9})
                 .otherHost(own, answer("404 Not Found", "", new byte[0]));
@@ -145,10 +146,13 @@ public final class TestSite implements AutoCloseable {
                 ("<title>Careless</title><script src='https://cdn.example.net/x.js'></script>"
                         + "<script>ga('create','UA-1234567-1')</script><a href='/old'>old</a><a href='/logout'>out</a>"
                         + "<img src='/images/cam.jpg'><img src='/images/cam.png'><a href='/keys.html'>k</a>"
-                        + "<style>@import '//fonts.example.net/f.css';</style>").getBytes(StandardCharsets.UTF_8));
+                        + "<style>@import '//fonts.example.net/f.css';</style>"
+                        + "<img src='http://my_cdn.example.org/a.gif'><a href='/a.pdf'>p</a> [2a01:4f8:1::2]:80").getBytes(StandardCharsets.UTF_8));
         t.html("/keys.html", "<title>Keys</title><pre>" + WIF + "\n-----BEGIN OPENSSH PRIVATE KEY-----\n</pre>"
                 + "<!-- served by 192.168.1.20, Hanako Yamada -->");
         t.raw("/old", "HTTP/1.1 302 Found\r\nLocation: http://www.shop.example.com/old\r\nContent-Length: 0\r\n\r\n");
+        t.put("/a.pdf", "Content-Type: application/pdf\r\n", pdf());
+        t.html("/munin/", "<html><head><title>Munin :: overview</title>");
         t.html("/images/", "<title>Index of /images</title>");
         t.put("/images/cam.jpg", "Content-Type: image/jpeg\r\n", jpeg());
         t.put("/images/cam.png", "Content-Type: image/png\r\n", png());
@@ -195,6 +199,21 @@ public final class TestSite implements AutoCloseable {
         final ByteBuffer b = ByteBuffer.allocate(e.length + 14);
         b.putShort((short) 0xFFD8).putShort((short) 0xFFE1).putShort((short) (e.length + 8));
         b.put("Exif\0\0".getBytes(StandardCharsets.US_ASCII)).put(e).putShort((short) 0xFFD9);
+        return b.array();
+    }
+
+    /** A document that names its author. */
+    public static byte[] pdf() {
+        return ("%PDF-1.4\n1 0 obj\n<</Author (Taro \\(T\\) Yamada) /Producer <FEFF004C0069006200720065004F0066006600690063006500200037002E0034>"
+                + " /CreationDate (D:20260102030405+09'00')>>\nendobj\n").getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    /** With the Exif data at the end, as programs write it. */
+    public static byte[] webp() {
+        final byte[] e = exif();
+        final ByteBuffer b = ByteBuffer.allocate(e.length + 32).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(e.length + 24).put("WEBPVP8 ".getBytes(StandardCharsets.US_ASCII));
+        b.putInt(3).put(new byte[4]).put("EXIF".getBytes(StandardCharsets.US_ASCII)).putInt(e.length).put(e);
         return b.array();
     }
 

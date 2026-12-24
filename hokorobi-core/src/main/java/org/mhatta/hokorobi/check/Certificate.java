@@ -1,6 +1,7 @@
 package org.mhatta.hokorobi.check;
 
 import java.io.IOException;
+import java.net.Socket;
 import java.security.cert.CertificateParsingException;
 import java.security.cert.X509Certificate;
 import java.util.Collection;
@@ -16,18 +17,21 @@ import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Site;
 import org.mhatta.hokorobi.Transport;
 import org.mhatta.hokorobi.http.Tls;
+import org.mhatta.hokorobi.http.Watchdog;
 
 /** The names in the certificate of a TLS port. */
 public final class Certificate {
     private Certificate() {}
 
+    @SuppressWarnings("try") // the watchdog only has to be there
     public static void check(Context c, int port) {
         final X509Certificate cert;
-        try (SSLSocket s = Tls.wrap(c.transport().connect(port, Transport.Channel.WEB, c.options().timeoutMillis()),
-                c.transport().host(), port, c.options().timeoutMillis())) {
+        final int timeout = c.options().timeoutMillis();
+        try (Socket raw = c.transport().connect(port, Transport.Channel.WEB, timeout); Watchdog ignored = new Watchdog(raw, timeout);
+                SSLSocket s = Tls.wrap(raw, c.transport().host(), port, timeout)) {
             cert = (X509Certificate) s.getSession().getPeerCertificates()[0];
         } catch (IOException e) {
-            c.report().notChecked("the certificate at port " + port + ": " + e.getMessage());
+            c.report().failed("the certificate at port " + port + ": " + e.getMessage());
             return;
         }
         final String where = "port " + port;

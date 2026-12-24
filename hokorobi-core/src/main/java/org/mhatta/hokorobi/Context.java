@@ -1,6 +1,5 @@
 package org.mhatta.hokorobi;
 
-import java.io.IOException;
 import java.net.URI;
 
 import org.mhatta.hokorobi.http.Response;
@@ -8,16 +7,22 @@ import org.mhatta.hokorobi.http.Response;
 /** What a check works with. */
 public record Context(Transport transport, Site site, Options options, Report report) {
 
-    /** Asks for a path that need not exist; null if there was no answer. */
+    /* Enough to recognize any page by its beginning */
+    private static final int MAX_PROBE = 64 * 1024;
+
+    /** Asks for a path that need not exist, and reads the beginning; null if there was no answer. */
     public Response probe(String path) {
-        try {
-            final Response r = site.http().get(path, Crawler.MAX_TEXT);
-            site.add(r);
-            return r;
-        } catch (IOException e) {
-            report.notChecked(path + ": " + e.getMessage());
-            return null;
-        }
+        return probe(path, MAX_PROBE);
+    }
+
+    /** As {@link #probe(String)}, for what the first {@code max} bytes tell: a file that gives away a secret is read no further. */
+    public Response probe(String path, int max) {
+        return site.read(path, max, true, report);
+    }
+
+    /** Asks for a path that need not exist, and reads the page as one of the site's. */
+    public Response page(String path) {
+        return site.read(path, Crawler.MAX_TEXT, false, report);
     }
 
     public void find(String id, Severity severity, String title, URI where, String evidence, String advice) {

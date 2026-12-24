@@ -8,6 +8,8 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.concurrent.TimeoutException;
 
 import com.subgraph.orchid.OnionServiceConnectException;
@@ -15,12 +17,14 @@ import com.subgraph.orchid.OnionServiceInfo;
 import com.subgraph.orchid.OpenFailedException;
 import com.subgraph.orchid.Tor;
 import com.subgraph.orchid.TorClient;
+import com.subgraph.orchid.TorConfig;
 import com.subgraph.orchid.logging.Logger;
 
 import org.mhatta.hokorobi.LoopbackTransport;
 import org.mhatta.hokorobi.Ownership;
 import org.mhatta.hokorobi.Report;
 import org.mhatta.hokorobi.Scanner;
+import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.http.HttpClient;
 import org.mhatta.hokorobi.report.JsonReport;
 import org.mhatta.hokorobi.report.TextReport;
@@ -56,8 +60,12 @@ public final class Main {
                 case TOKEN -> token(a, out);
                 case SCAN -> {
                     final Report r = a.local != null ? scanLocal(a) : scanOnion(a);
-                    out.print(a.json ? JsonReport.of(r) : TextReport.of(r));
-                    return r.worst() != null && r.worst().compareTo(a.failOn) >= 0 ? 1 : 0;
+                    out.print(a.json ? JsonReport.of(r, a.known) : TextReport.of(r, a.known));
+                    out.flush();
+                    if (a.save != null) {
+                        save(a.save, JsonReport.of(r, a.known));
+                    }
+                    return status(r, a);
                 }
             }
             return 0;
@@ -67,8 +75,34 @@ public final class Main {
             System.err.println("hokorobi: " + e.getMessage());
         } catch (InterruptedException e) {
             System.err.println("hokorobi: interrupted");
+        } catch (RuntimeException | OutOfMemoryError | StackOverflowError e) {
+            // 1, which Java would exit with, means that a scan found something
+            System.err.println("hokorobi: failed, which is a bug: " + e);
+            for (StackTraceElement s : e.getStackTrace()) {
+                System.err.println("  at " + s);
+            }
         }
         return 2;
+    }
+
+    static int status(Report r, Arguments a) {
+        final Severity worst = a.known.worstNew(r);
+        if (worst != null && worst.compareTo(a.failOn) >= 0) {
+            return 1;
+        }
+        return r.isComplete() || a.allowIncomplete ? 0 : 3;
+    }
+
+    /* Whole or not at all: it may be what the next scan is compared with */
+    static void save(Path file, String report) throws IOException {
+        final Path to = file.toAbsolutePath();
+        final Path part = Files.createTempFile(to.getParent(), "hokorobi", ".part"); // for the owner only
+        try {
+            Files.writeString(part, report);
+            Files.move(part, to, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(part);
+        }
     }
 
     /* From the manifest: there is none when the classes are not in a jar */
@@ -103,10 +137,10 @@ public final class Main {
         final boolean tls = u.getScheme().equals("https");
         final int port = u.getPort() > 0 ? u.getPort() : tls ? 443 : 80;
         final LoopbackTransport t = new LoopbackTransport(u.getHost());
-        final Report r = new Report(a.hostHeader == null ? u.toString() : u + " as " + a.hostHeader);
+        final Report r = new Report(a.name(), a.options.secrets());
         r.notChecked("ports, and what Tor tells about the service: scan the onion address for those");
-        new Scanner(t, a.options, Main::progress).scan(
-                new HttpClient(t, port, tls, a.hostHeader, a.options.timeoutMillis()), r);
+        final Scanner scanner = new Scanner(t, a.options, Main::progress);
+        scanner.scan(List.of(scanner.web(port, tls, a.hostHeader)), r);
         return r;
     }
 
@@ -117,9 +151,7 @@ public final class Main {
         final TorClient tor = new TorClient();
         try {
             tor.getConfig().setDataDirectory(state.toFile());
-            if (a.clientAuthKey != null) {
-                tor.getConfig().addOnionClientAuth(OrchidTransport.service(a.onion), a.clientAuthKey);
-            }
+            configure(tor.getConfig(), a);
             progress("connecting to Tor");
             tor.start();
             tor.waitUntilReady(BOOTSTRAP_MILLIS);
@@ -128,6 +160,16 @@ public final class Main {
             throw new NoScanException("Tor did not connect in time (" + tor.getBootstrapPercent() + "%)");
         } finally {
             tor.close();
+        }
+    }
+
+    static void configure(TorConfig config, Arguments a) {
+        if (!a.bridges.isEmpty()) {
+            a.bridges.forEach(config::addBridge);
+            config.setUseBridges(true);
+        }
+        if (a.clientAuthKey != null) {
+            config.addOnionClientAuth(OrchidTransport.service(a.onion), a.clientAuthKey);
         }
     }
 
@@ -148,23 +190,31 @@ public final class Main {
 
         final OrchidTransport t = new OrchidTransport(tor, a.onion);
         final Scanner scanner = new Scanner(t, a.options, Main::progress);
-        final HttpClient http;
-        progress("looking for the web server");
+        final Report r = new Report(a.name(), a.options.secrets());
+        final List<HttpClient> webs;
+        progress("looking for web servers");
         try {
-            http = scanner.findWeb();
+            webs = scanner.findWebs(r);
         } catch (IOException e) {
-            throw new NoScanException("there is no web server to scan: " + e.getMessage());
+            throw new NoScanException("the service could not be reached: " + e.getMessage());
         }
-        final Report r = new Report(a.onion);
-        if (a.withoutToken) {
+        if (a.keyDir) {
+            progress("the service's directory was read in place of the token");
+        } else if (a.withoutToken) {
             progress("scanning without a token: only for a service you run, or whose operator agreed");
             r.notChecked("who runs the service: scanned without a token");
-        } else if (!ownership.isProven(http, a.onion)) {
+        } else if (webs.isEmpty()) {
+            throw new NoScanException("the service has no web server that could show a token: run Hokorobi on its server"
+                    + " with --key-dir");
+        } else if (!scanner.isProven(webs, ownership)) {
             throw new NoScanException("the site has no valid token at " + Ownership.PATH
                     + ": run \"hokorobi token " + a.onion + "\" first");
         }
         DescriptorCheck.check(info, a.onion, r);
-        scanner.scan(http, r);
+        if (webs.isEmpty()) {
+            r.notChecked("web pages: ports 80 and 443 have no web server");
+        }
+        scanner.scan(webs, r);
         return r;
     }
 

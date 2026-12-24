@@ -19,8 +19,9 @@ public class ScannerTest {
 
     private static Report scan(TestSite site, Options o) throws java.io.IOException {
         final LoopbackTransport t = new LoopbackTransport("127.0.0.1");
-        final Report r = new Report("test");
-        new Scanner(t, o, s -> { }).scan(new HttpClient(t, site.port(), false, HOST, 5000), r);
+        final Report r = new Report("test", o.secrets());
+        final Scanner s = new Scanner(t, o, x -> { });
+        s.scan(List.of(s.web(site.port(), false, HOST)), r);
         return r;
     }
 
@@ -33,7 +34,7 @@ public class ScannerTest {
         try (TestSite s = TestSite.clean(0, HOST)) {
             final Report r = scan(s, Options.defaults());
             assertEquals(TextReport.of(r), List.of(), r.groups());
-            assertNull(r.worst());
+            assertNull(new Known().worstNew(r));
             assertEquals(List.of(), r.notChecked());
         }
     }
@@ -42,12 +43,12 @@ public class ScannerTest {
     public void everyMistakeIsFound() throws Exception {
         try (TestSite s = TestSite.careless(0, HOST)) {
             final Options d = Options.defaults();
-            final Report r = scan(s, new Options(d.maxPages(), d.maxImages(), 5000, List.of(), List.of("nowhere", "hanako yamada")));
+            final Report r = scan(s, new Options(d.maxPages(), d.maxFiles(), 5000, 5, List.of(), List.of("nowhere", "hanako yamada")));
             assertEquals(Set.of("web.service-key", "web.exposed-file", "web.phpinfo", "web.mod-status", "web.nginx-status",
                     "web.other-site", "web.directory-listing", "web.server-signature", "web.clearnet-resource",
                     "web.clearnet-redirect", "web.cookie-domain", "web.analytics-id", "web.ip-address", "web.private-address",
-                    "web.software", "web.private-key", "web.image-metadata", "own-secret"), ids(r));
-            assertEquals(Severity.HIGH, r.worst());
+                    "web.software", "web.private-key", "web.image-metadata", "web.document-metadata", "web.admin-page", "own-secret"), ids(r));
+            assertEquals(Severity.HIGH, new Known().worstNew(r));
 
             // A report repeats no secret
             for (String text : List.of(TextReport.of(r), JsonReport.of(r))) {
@@ -55,6 +56,11 @@ public class ScannerTest {
                 assertFalse(text.contains("SN1234"));
                 assertFalse(text.toLowerCase(java.util.Locale.ROOT).contains("hanako"));
                 assertFalse(text.contains("DB_PASSWORD"));
+                assertFalse(text.contains("Taro"));
+                assertTrue(text.contains("my_cdn.example.org"));
+                assertTrue(text.contains("2a01:4f8:1::2"));
+                assertTrue(text.contains("LibreOffice 7.4"));
+                assertTrue(text.contains("1 link(s) that may change something: /logout"));
                 assertTrue(text.contains("entry 2 of your list"));
                 assertTrue(text.contains("cdn.example.net"));
                 assertTrue(text.contains("fonts.example.net"));
@@ -105,17 +111,63 @@ public class ScannerTest {
         };
     }
 
+    private static String webs(Scanner s) throws java.io.IOException {
+        return s.findWebs(new Report("x")).stream().map(h -> h.base().getScheme()).toList().toString();
+    }
+
+    @Test
+    public void aServiceMayHaveNoWebServer() throws Exception {
+        final Transport t = new Transport() {
+            @Override
+            public String host() {
+                return HOST;
+            }
+
+            @Override
+            public boolean hasPorts() {
+                return true;
+            }
+
+            @Override
+            public java.net.Socket connect(int port, Channel channel, int timeoutMillis) throws java.io.IOException {
+                throw new ConnectFailure(port == 80 ? ConnectFailure.Kind.SERVER_DOWN
+                        : port == 25 ? ConnectFailure.Kind.UNREACHABLE : ConnectFailure.Kind.CLOSED, "x", null);
+            }
+        };
+        final Report r = new Report("x");
+        final Scanner s = new Scanner(t, new Options(1, 1, 1000, 1, List.of(22), List.of()), x -> { });
+        assertEquals(List.of(), s.findWebs(r));
+        s.scan(List.of(), r);
+        assertEquals(Set.of("port.server-down"), ids(r));
+        assertEquals("[port 80]", r.groups().get(0).places().toString());
+        assertTrue(r.isComplete());
+        new Scanner(t, new Options(1, 1, 1000, 1, List.of(25), List.of()), x -> { }).scan(List.of(), r);
+        assertFalse(r.isComplete());
+    }
+
+    @Test
+    public void leavesAloneOnlyWhatMayChangeSomething() {
+        for (String p : List.of("/logout", "/user/log-out.php", "/delete-post/3", "/post/3/delete", "/deleteUser", "/user-delete",
+                "/userDelete", "/x?action=delete", "/x?logout", "/wp-login.php?action=logout", "/reset", "/a?reset=1", "/x?do=removeItem&id=1")) {
+            assertTrue(p, Crawler.mayChangeSomething(p));
+        }
+        for (String p : List.of("/", "/css/reset.css", "/password-reset-help", "/removed-posts", "/img/delete.png", "/undelete", "/presets/",
+                "/about?topic=deleted", "/js/logout-button.js")) {
+            assertFalse(p, Crawler.mayChangeSomething(p));
+        }
+    }
+
     @Test
     public void followsASiteToHttpsButToNoOtherHost() throws Exception {
         try (TestSite http = new TestSite(0); TestSite https = new TestSite(0)) {
             final Scanner s = new Scanner(ports(http, https), Options.defaults(), x -> { });
             http.html("/", "<title>x</title>");
-            assertFalse(s.findWeb().isTls());
+            assertEquals("[http, https]", webs(s));
             http.raw("/", "HTTP/1.1 301 Moved\r\nLocation: https://" + HOST + "/\r\nContent-Length: 0\r\n\r\n");
-            assertTrue(s.findWeb().isTls());
+            assertEquals("[https]", webs(s));
             for (String to : List.of("https://example.com/", "/index.html", "https://www." + HOST + "/")) {
                 http.raw("/", "HTTP/1.1 301 Moved\r\nLocation: " + to + "\r\nContent-Length: 0\r\n\r\n");
-                assertFalse(to, s.findWeb().isTls());
+                assertEquals(to, "[http, https]", webs(s));
             }
         }
     }
@@ -133,7 +185,7 @@ public class ScannerTest {
     public void whatWasLeftOutIsSaid() throws Exception {
         try (TestSite s = new TestSite(0)) {
             s.html("/", "<a href=/1>1</a><a href=/2>2</a><a href=/3>3</a>");
-            final Report r = scan(s, new Options(2, 0, 5000, List.of(), List.of()));
+            final Report r = scan(s, new Options(2, 0, 5000, 5, List.of(), List.of()));
             assertTrue(r.notChecked().toString(), r.notChecked().contains("2 more page(s): the limit is 2"));
         }
     }
@@ -146,7 +198,8 @@ public class ScannerTest {
         }
         final LoopbackTransport t = new LoopbackTransport("127.0.0.1");
         try {
-            new Scanner(t, Options.defaults(), s -> { }).scan(new HttpClient(t, port, false, null, 2000), new Report("test"));
+            final Scanner s = new Scanner(t, Options.defaults(), x -> { });
+            s.scan(List.of(s.web(port, false, null)), new Report("test"));
             throw new AssertionError("a report on nothing");
         } catch (java.io.IOException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("could not be read"));

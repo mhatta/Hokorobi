@@ -2,18 +2,20 @@ package org.mhatta.hokorobi;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Consumer;
 
 import org.mhatta.hokorobi.check.Addresses;
+import org.mhatta.hokorobi.check.AdminPages;
 import org.mhatta.hokorobi.check.Certificate;
 import org.mhatta.hokorobi.check.Check;
 import org.mhatta.hokorobi.check.Clearnet;
 import org.mhatta.hokorobi.check.DirectoryListings;
 import org.mhatta.hokorobi.check.ErrorPages;
 import org.mhatta.hokorobi.check.ExposedFiles;
-import org.mhatta.hokorobi.check.Images;
+import org.mhatta.hokorobi.check.Metadata;
 import org.mhatta.hokorobi.check.OtherSites;
 import org.mhatta.hokorobi.check.Ports;
 import org.mhatta.hokorobi.check.Secrets;
@@ -25,38 +27,109 @@ import org.mhatta.hokorobi.http.Response;
 /** Runs the checks on one target. */
 public final class Scanner {
     /* Those that ask for something first: the others look at all the answers */
-    private static final List<Check> WEB_CHECKS = List.of(new ExposedFiles(), new ServerStatus(), new OtherSites(),
+    private static final List<Check> WEB_CHECKS = List.of(new ExposedFiles(), new ServerStatus(), new AdminPages(),
+            new OtherSites(),
             new DirectoryListings(), new ErrorPages(), new Clearnet(), new Addresses(), new Software(), new Secrets(),
-            new Images());
+            new Metadata());
 
     private final Transport transport;
     private final Options options;
     private final Consumer<String> progress;
 
+    /** The time that the scan may take starts here. */
     public Scanner(Transport transport, Options options, Consumer<String> progress) {
-        this.transport = transport;
+        this(transport, options, progress, options.maxMinutes() * 60_000L);
+    }
+
+    Scanner(Transport transport, Options options, Consumer<String> progress, long maxMillis) {
+        this.transport = new LimitedTransport(transport, maxMillis);
         this.options = options;
         this.progress = progress;
     }
 
     /**
-     * The target's web server: port 80, or 443 if there is no 80 or if all
-     * that 80 does is to send visitors there.
+     * A web server of the target.
+     *
+     * @param host the name for the Host header, or null for the target's own
      */
-    public HttpClient findWeb() throws IOException {
+    public HttpClient web(int port, boolean tls, String host) {
+        return new HttpClient(transport, port, tls, host, options.timeoutMillis());
+    }
+
+    /**
+     * The target's web servers: port 80, unless all it does is to send
+     * visitors to 443, and port 443.  Empty if there is none.
+     *
+     * @throws IOException if the target could not be reached
+     */
+    public List<HttpClient> findWebs(Report report) throws IOException {
+        final List<HttpClient> webs = new ArrayList<>();
+        final HttpClient https = web(443, true, null);
+        final boolean open = isOpen(80, report);
+        boolean secure;
         try {
-            final HttpClient http = new HttpClient(transport, 80, false, null, options.timeoutMillis());
-            transport.connect(80, Transport.Channel.WEB, options.timeoutMillis()).close();
-            if (!sendsToHttps(http)) {
-                return http;
-            }
-        } catch (Transport.ConnectFailure e) {
-            if (e.kind() == Transport.ConnectFailure.Kind.UNREACHABLE) {
+            secure = isOpen(443, report);
+        } catch (IOException e) {
+            if (!open) {
                 throw e;
             }
+            report.failed("port 443: " + e.getMessage());
+            secure = false;
         }
-        transport.connect(443, Transport.Channel.WEB, options.timeoutMillis()).close();
-        return new HttpClient(transport, 443, true, null, options.timeoutMillis());
+        if (open) {
+            final HttpClient http = web(80, false, null);
+            if (!secure || !sendsToHttps(http)) {
+                webs.add(http);
+            }
+        }
+        if (secure) {
+            webs.add(https);
+        }
+        return webs;
+    }
+
+    private boolean isOpen(int port, Report report) throws IOException {
+        try {
+            transport.connect(port, Transport.Channel.WEB, options.timeoutMillis()).close();
+            return true;
+        } catch (Transport.ConnectFailure e) {
+            switch (e.kind()) {
+                case CLOSED -> { }
+                case SERVER_DOWN -> Ports.serverDown(report, port);
+                default -> throw e;
+            }
+            return false;
+        } catch (LimitedTransport.TimeUp e) {
+            throw new IOException(tooLong(), e);
+        }
+    }
+
+    private String tooLong() {
+        return "the scan took longer than " + options.maxMinutes() + " minute(s)";
+    }
+
+    /**
+     * Whether one of the web servers has the token.
+     *
+     * @throws IOException if none could be asked
+     */
+    public boolean isProven(List<HttpClient> webs, Ownership ownership) throws IOException {
+        IOException last = null;
+        for (HttpClient http : webs) {
+            try {
+                if (ownership.isProven(http, transport.host())) {
+                    return true;
+                }
+            } catch (LimitedTransport.TimeUp e) {
+                throw new IOException(tooLong(), e);
+            } catch (IOException e) {
+                last = e;
+            }
+        }
+        if (last != null) {
+            throw new IOException("the token could not be read: " + last.getMessage(), last);
+        }
+        return false;
     }
 
     private boolean sendsToHttps(HttpClient http) {
@@ -74,41 +147,70 @@ public final class Scanner {
     }
 
     /**
-     * @throws IOException if the site could not be read at all: that is no clean bill
+     * @param webs the web servers to scan; may be empty if the target has other ports
+     * @throws IOException if none of them could be read at all: that is no clean bill
      */
-    public void scan(HttpClient http, Report report) throws IOException {
-        final String name = http.base().getHost() != null ? http.base().getHost() : transport.host();
-        final Site site = new Site(http, new HashSet<>(List.of(Text.lower(name), Text.lower(transport.host()))));
-        final Context c = new Context(transport, site, options, report);
-
-        progress.accept("reading the site");
-        new Crawler(site, options, report).crawl();
-        for (Check check : WEB_CHECKS) {
-            progress.accept("checking: " + check.getClass().getSimpleName());
-            check.run(c);
-        }
-        if (transport.hasPorts()) {
-            if (http.isTls() || isOpen(443, report)) {
-                progress.accept("checking: Certificate");
-                Certificate.check(c, 443);
+    public void scan(List<HttpClient> webs, Report report) throws IOException {
+        boolean read = false;
+        try {
+            IOException last = null;
+            for (HttpClient http : webs) {
+                final Context c = context(http, report);
+                try {
+                    scanWeb(c);
+                    read = true;
+                } catch (LimitedTransport.TimeUp e) {
+                    read |= !c.site().responses().isEmpty();
+                    throw e;
+                } catch (IOException e) {
+                    report.failed(http.base() + ": " + e.getMessage());
+                    last = e;
+                }
             }
-            progress.accept("checking: Ports (" + options.ports().size() + ")");
-            new Ports().run(c);
+            if (last != null && !read) {
+                throw last;
+            }
+            if (transport.hasPorts()) {
+                final Context c = context(webs.isEmpty() ? web(80, false, null) : webs.get(0), report);
+                if (webs.stream().anyMatch(HttpClient::isTls)) {
+                    progress.accept("checking: Certificate");
+                    Certificate.check(c, 443);
+                }
+                progress.accept("checking: Ports (" + options.ports().size() + ")");
+                new Ports().run(c);
+            }
+        } catch (LimitedTransport.TimeUp e) {
+            if (!read && !webs.isEmpty()) {
+                throw new IOException(tooLong(), e);
+            }
+            report.failed("the rest: " + tooLong());
         }
     }
 
-    private boolean isOpen(int port, Report report) {
+    private Context context(HttpClient http, Report report) {
+        final String name = Hosts.of(http.base()) != null ? Hosts.of(http.base()) : transport.host();
+        return new Context(transport, new Site(http, new HashSet<>(List.of(Text.lower(name), Text.lower(transport.host())))),
+                options, report);
+    }
+
+    private void scanWeb(Context c) throws IOException {
+        LimitedTransport.TimeUp up = null;
+        progress.accept("reading " + c.site().http().base());
         try {
-            transport.connect(port, Transport.Channel.PORTS, options.timeoutMillis()).close();
-            return true;
-        } catch (Transport.ConnectFailure e) {
-            if (e.kind() == Transport.ConnectFailure.Kind.UNREACHABLE) {
-                report.notChecked("port " + port + ": " + e.getMessage());
+            new Crawler(c.site(), options, c.report()).crawl();
+        } catch (LimitedTransport.TimeUp e) {
+            up = e;
+        }
+        for (Check check : WEB_CHECKS) {
+            progress.accept("checking: " + check.getClass().getSimpleName());
+            try {
+                check.run(c);
+            } catch (LimitedTransport.TimeUp e) {
+                up = e; // those that ask for nothing can still look at what was read
             }
-            return false;
-        } catch (IOException e) {
-            report.notChecked("port " + port + ": " + e.getMessage());
-            return false;
+        }
+        if (up != null) {
+            throw up;
         }
     }
 }

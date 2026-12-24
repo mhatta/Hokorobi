@@ -4,12 +4,18 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.fail;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
 import org.junit.Test;
+import org.mhatta.hokorobi.Finding;
+import org.mhatta.hokorobi.Report;
 import org.mhatta.hokorobi.Severity;
+import org.mhatta.hokorobi.report.JsonReport;
 
 public class ArgumentsTest {
     static final String ONION = "a".repeat(56) + ".onion";
@@ -47,6 +53,67 @@ public class ArgumentsTest {
     }
 
     @Test
+    public void readsTheAddressFromAFileOrTheServicesDirectory() throws Exception {
+        final Path dir = Files.createTempDirectory("hokorobi");
+        final Path hostname = dir.resolve("hostname");
+        try {
+            Files.writeString(hostname, ONION + "\n");
+            assertEquals(ONION, Arguments.parse(new String[] {"token", "--address-file", hostname.toString()}, DIR).onion);
+            assertEquals(false, Arguments.parse(new String[] {"scan", "--address-file", hostname.toString()}, DIR).keyDir);
+            assertEquals(true, Arguments.parse(new String[] {"scan", "--key-dir", dir.toString()}, DIR).keyDir);
+            assertEquals("www." + ONION, Arguments.parse(new String[] {"scan", "--key-dir", dir.toString(), "www." + ONION}, DIR).onion);
+            refused("scan", "--address-file", hostname.toString(), ONION);
+            refused("scan", "--key-dir", dir.toString(), "b".repeat(56) + ".onion");
+            refused("scan", "--key-dir", dir.toString(), "http://127.0.0.1/");
+            final InputStream in = System.in;
+            try {
+                System.setIn(new ByteArrayInputStream((ONION + "\n").getBytes(StandardCharsets.US_ASCII)));
+                assertEquals(ONION, Arguments.parse(new String[] {"scan", "--address-file", "-"}, DIR).onion);
+            } finally {
+                System.setIn(in);
+            }
+            Files.writeString(hostname, "example.com\n");
+            refused("scan", "--key-dir", dir.toString());
+        } finally {
+            Files.delete(hostname);
+            Files.delete(dir);
+        }
+        refused("scan", "--key-dir", dir.toString(), ONION);
+    }
+
+    @Test
+    public void comparesWithAReportOnTheSameAddressOnly() throws Exception {
+        final Path file = Files.createTempFile("hokorobi", ".json");
+        try {
+            final Report r = new Report(ONION);
+            Main.save(file, JsonReport.of(r));
+            assertEquals(ONION, Arguments.parse(new String[] {"scan", "--baseline", file.toString(), ONION}, DIR).known.target());
+            refused("scan", "--baseline", file.toString(), "www." + ONION);
+            Files.writeString(file, "no report");
+            refused("scan", "--baseline", file.toString(), ONION);
+        } finally {
+            Files.delete(file);
+        }
+        refused("scan", "--baseline", file.toString(), ONION);
+        // The first of a series
+        Arguments.parse(new String[] {"scan", "--baseline", file.toString(), "--save", file.toString(), ONION}, DIR);
+    }
+
+    @Test
+    public void theExitStatusTellsAnIncompleteScan() throws Exception {
+        final Arguments a = Arguments.parse(new String[] {"scan", ONION}, DIR);
+        final Report r = new Report(ONION);
+        assertEquals(0, Main.status(r, a));
+        r.notChecked("a limit");
+        assertEquals(0, Main.status(r, a));
+        r.failed("a page");
+        assertEquals(3, Main.status(r, a));
+        assertEquals(0, Main.status(r, Arguments.parse(new String[] {"scan", "--allow-incomplete", ONION}, DIR)));
+        r.add(new Finding("web.x", Severity.MEDIUM, "t", "/", "", "a"));
+        assertEquals(1, Main.status(r, a));
+    }
+
+    @Test
     public void helpAndVersionNeedNoAddress() throws Exception {
         assertEquals(Arguments.Command.HELP, Arguments.parse(new String[0], DIR).command);
         assertEquals(Arguments.Command.HELP, Arguments.parse(new String[] {"scan", "--help"}, DIR).command);
@@ -75,6 +142,13 @@ public class ArgumentsTest {
             refused("scan", "--ports", "0", ONION);
             refused("scan", "--fail-on", "never", ONION);
             refused("scan", ONION, "--timeout");
+            Files.writeString(secrets, "# mine\nweb.software\nport.open port 22\nown-secret http://x/*\n");
+            refused("scan", "--accept-file", auth.toString(), ONION);
+            refused("scan", "--bridges-file", auth.toString(), ONION);
+            Arguments.parse(new String[] {"scan", "--accept-file", secrets.toString(), ONION}, DIR);
+            Files.writeString(auth, "# from BridgeDB\nBridge obfs4 192.0.2.2:443 4A2F8C1E9B7D3A5F6E0C2B4D8A1F3E5C7B9D0A2E cert=x iat-mode=0\n"
+                    + "192.0.2.1:443\n");
+            assertEquals(2, Arguments.parse(new String[] {"scan", "--bridges-file", auth.toString(), ONION}, DIR).bridges.size());
             Files.writeString(secrets, "abc\n");
             refused("scan", "--secrets-file", secrets.toString(), ONION);
         } finally {

@@ -4,22 +4,42 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** What a scan found, and what it could not look at. */
 public final class Report {
-    /* One finding for each page of a site is no use to anyone */
-    private static final int MAX_PLACES = 5;
+    /* A report for people shows fewer; a later scan is compared with all of these */
+    private static final int MAX_PLACES = 100;
+    /* No one needs thousands of one kind, which a server could send to fill the memory */
+    private static final int MAX_OF_A_KIND = 50;
+    /* From here on they are only counted, not even compared with those before */
+    private static final int MAX_LOOKED_AT = 2000;
+    private static final int MAX_NOTES = 200;
 
     private final String target;
+    private final Masker masker;
     private final Map<String, List<Finding>> findings = new LinkedHashMap<>();
     private final Map<String, Integer> more = new LinkedHashMap<>();
-    private final List<String> notChecked = new ArrayList<>();
+    private final Map<String, Integer> kinds = new LinkedHashMap<>();
+    private final Map<String, Integer> lookedAt = new LinkedHashMap<>();
+    private final Map<String, Integer> dropped = new LinkedHashMap<>();
+    private final Set<String> failed = new LinkedHashSet<>();
+    private final Set<String> notes = new LinkedHashSet<>();
     private final Map<String, Integer> counts = new LinkedHashMap<>();
 
     public Report(String target) {
+        this(target, List.of());
+    }
+
+    /**
+     * @param secrets strings that the report must not repeat
+     */
+    public Report(String target, List<String> secrets) {
         this.target = target;
+        this.masker = new Masker(secrets);
     }
 
     public String target() {
@@ -27,9 +47,24 @@ public final class Report {
     }
 
     /** Adds a finding, unless the same thing was seen in the same place or in enough places already. */
-    public void add(Finding f) {
+    public void add(Finding finding) {
+        // By severity too: many small ones must not push out a great one
+        final String kind = finding.id() + ", " + Text.lower(finding.severity().name());
+        if (lookedAt.merge(kind, 1, Integer::sum) > MAX_LOOKED_AT) {
+            dropped.merge(kind, 1, Integer::sum);
+            return;
+        }
+        final Finding f = finding.fitForReport(masker);
         final String key = f.id() + "\n" + f.title() + "\n" + f.evidence();
-        final List<Finding> same = findings.computeIfAbsent(key, k -> new ArrayList<>());
+        List<Finding> same = findings.get(key);
+        if (same == null) {
+            if (kinds.merge(kind, 1, Integer::sum) > MAX_OF_A_KIND) {
+                dropped.merge(kind, 1, Integer::sum);
+                return;
+            }
+            same = new ArrayList<>();
+            findings.put(key, same);
+        }
         for (Finding g : same) {
             if (g.where().equals(f.where())) {
                 return;
@@ -42,15 +77,29 @@ public final class Report {
         same.add(f);
     }
 
+    /** Something left out by design or by a limit that was set. */
     public void notChecked(String what) {
-        final String s = Text.clean(what, 300);
-        if (!notChecked.contains(s)) {
-            notChecked.add(s);
+        note(notes, what);
+    }
+
+    /** Something that should have been checked and could not be: the report is not complete. */
+    public void failed(String what) {
+        note(failed, what);
+    }
+
+    private void note(Set<String> to, String what) {
+        if (to.size() < MAX_NOTES) {
+            to.add(Text.clean(masker.mask(what), 300));
         }
     }
 
     public void count(String what, int n) {
         counts.merge(what, n, Integer::sum);
+    }
+
+    /** Whether all that should have been checked was. */
+    public boolean isComplete() {
+        return failed.isEmpty();
     }
 
     /** Findings that differ only in their place, together; the worst first. */
@@ -63,18 +112,16 @@ public final class Report {
         return l;
     }
 
+    /** All that was not checked, the failures first. */
     public List<String> notChecked() {
-        return Collections.unmodifiableList(notChecked);
+        final List<String> l = new ArrayList<>(failed);
+        l.addAll(notes);
+        dropped.forEach((id, n) -> l.add(id + ": " + n + " more, too many to list"));
+        return l;
     }
 
     public Map<String, Integer> counts() {
         return Collections.unmodifiableMap(counts);
-    }
-
-    /** The severity of the worst finding, or null if there is none. */
-    public Severity worst() {
-        final List<Group> g = groups();
-        return g.isEmpty() ? null : g.get(0).finding().severity();
     }
 
     /**

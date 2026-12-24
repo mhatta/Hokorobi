@@ -1,6 +1,7 @@
 package org.mhatta.hokorobi.http;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -12,7 +13,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.InflaterInputStream;
 
 import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.Transport;
@@ -27,6 +29,7 @@ public final class HttpClient {
     /** Generic: it names neither the tool's user nor the site. */
     public static final String USER_AGENT = "site-check/1.0";
     private static final int MAX_HEADER_BYTES = 64 * 1024;
+    private static final int MIN_COMPRESSED = 16 * 1024;
 
     private final Transport transport;
     private final int port;
@@ -66,23 +69,28 @@ public final class HttpClient {
     public Response get(String rawPathAndQuery, int maxBody, String hostHeader) throws IOException {
         final String path = target(rawPathAndQuery);
         final URI url = URI.create((tls ? "https://" : "http://") + authority + path);
-        try (Socket s = open()) {
-            final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
-            final String request = "GET " + path + " HTTP/1.1\r\n"
-                    + "Host: " + hostHeader + "\r\n"
-                    + "User-Agent: " + USER_AGENT + "\r\n"
-                    + "Accept: */*\r\n"
-                    + "Accept-Encoding: identity\r\n"
-                    + "Connection: close\r\n\r\n";
-            s.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
-            s.getOutputStream().flush();
-            return read(url, new BufferedInputStream(new DeadlineStream(s, deadline)), maxBody);
+        // A TLS handshake is one more answer to wait for
+        final long time = tls ? 2L * timeoutMillis : timeoutMillis;
+        try (Socket raw = transport.connect(port, Transport.Channel.WEB, timeoutMillis); Watchdog w = new Watchdog(raw, time)) {
+            try {
+                raw.setSoTimeout(timeoutMillis);
+                final Socket s = tls ? Tls.wrap(raw, transport.host(), port, timeoutMillis) : raw;
+                final String request = "GET " + path + " HTTP/1.1\r\n"
+                        + "Host: " + hostHeader + "\r\n"
+                        + "User-Agent: " + USER_AGENT + "\r\n"
+                        + "Accept: */*\r\n"
+                        + "Accept-Encoding: identity\r\n"
+                        + "Connection: close\r\n\r\n";
+                s.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+                s.getOutputStream().flush();
+                return read(url, new BufferedInputStream(s.getInputStream()), maxBody);
+            } catch (IOException e) {
+                if (w.fired()) {
+                    throw new SocketTimeoutException("the answer took too long");
+                }
+                throw e;
+            }
         }
-    }
-
-    private Socket open() throws IOException {
-        final Socket raw = transport.connect(port, Transport.Channel.WEB, timeoutMillis);
-        return tls ? Tls.wrap(raw, transport.host(), port, timeoutMillis) : raw;
     }
 
     private static String target(String p) {
@@ -107,28 +115,60 @@ public final class HttpClient {
             headers = headers(in, budget);
         } while (status >= 100 && status < 200);
 
-        final Response head = new Response(url, status, headers, new byte[0], false);
+        final Response head = new Response(url, status, headers, new byte[0], Response.Cut.NO, null);
         if (status == 204 || status == 304) {
             return head;
         }
         final ByteArrayOutputStream body = new ByteArrayOutputStream();
-        boolean cut;
+        // The first bytes of compressed data give nothing: read enough of them
+        final int maxRead = isCompressed(head) ? Math.max(maxBody, MIN_COMPRESSED) : maxBody;
+        Response.Cut cut;
         try {
             final String te = head.header("Transfer-Encoding");
             if (te != null && Text.lower(te).contains("chunked")) {
-                cut = chunked(in, body, maxBody);
+                cut = chunked(in, body, maxRead);
             } else {
                 final long length = length(head.header("Content-Length"));
-                cut = copy(in, body, length < 0 ? Long.MAX_VALUE : length, maxBody, length >= 0);
+                cut = copy(in, body, length < 0 ? Long.MAX_VALUE : length, maxRead, length >= 0);
             }
         } catch (IOException e) {
             // What came before the connection broke is still worth a look
             if (body.size() == 0) {
                 throw e;
             }
-            cut = true;
+            cut = Response.Cut.BROKEN;
         }
-        return new Response(url, status, headers, body.toByteArray(), cut);
+        return decoded(head, body.toByteArray(), cut, maxBody);
+    }
+
+    private static boolean isCompressed(Response head) {
+        final String e = head.header("Content-Encoding");
+        return e != null && !e.isBlank() && !e.equalsIgnoreCase("identity");
+    }
+
+    /* Told to send no compressed body, some servers do all the same */
+    private static Response decoded(Response head, byte[] body, Response.Cut cut, int max) {
+        if (!isCompressed(head) || body.length == 0) {
+            return new Response(head.url(), head.status(), head.headers(), body, cut, null);
+        }
+        final String encoding = Text.lower(head.header("Content-Encoding"));
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Response.Cut c = cut;
+        try (InputStream in = switch (encoding) {
+            case "gzip", "x-gzip" -> new GZIPInputStream(new ByteArrayInputStream(body));
+            case "deflate" -> new InflaterInputStream(new ByteArrayInputStream(body));
+            default -> throw new IOException("unknown compression");
+        }) {
+            if (copy(in, out, Long.MAX_VALUE, max, false) == Response.Cut.AT_LIMIT) {
+                c = Response.Cut.AT_LIMIT;
+            }
+        } catch (IOException e) {
+            // Of a body that was cut, the beginning is still good
+            if (out.size() == 0 || cut == Response.Cut.NO) {
+                return new Response(head.url(), head.status(), head.headers(), body, cut, Text.clean(encoding, 40));
+            }
+        }
+        return new Response(head.url(), head.status(), head.headers(), out.toByteArray(), c, null);
     }
 
     private static int status(String line) throws IOException {
@@ -179,27 +219,26 @@ public final class HttpClient {
         return b.toString();
     }
 
-    /** Returns whether anything was left out. */
-    private static boolean copy(InputStream in, ByteArrayOutputStream out, long n, int max, boolean exact)
+    private static Response.Cut copy(InputStream in, ByteArrayOutputStream out, long n, int max, boolean exact)
             throws IOException {
         final byte[] buf = new byte[8192];
         long left = n;
         while (left > 0) {
             final int room = max - out.size();
             if (room <= 0) {
-                return exact || in.read() >= 0;
+                return exact || in.read() >= 0 ? Response.Cut.AT_LIMIT : Response.Cut.NO;
             }
             final int got = in.read(buf, 0, (int) Math.min(Math.min(buf.length, room), left));
             if (got < 0) {
-                return exact;
+                return exact ? Response.Cut.BROKEN : Response.Cut.NO;
             }
             out.write(buf, 0, got);
             left -= got;
         }
-        return false;
+        return Response.Cut.NO;
     }
 
-    private static boolean chunked(InputStream in, ByteArrayOutputStream out, int max) throws IOException {
+    private static Response.Cut chunked(InputStream in, ByteArrayOutputStream out, int max) throws IOException {
         while (true) {
             final String l = line(in, new int[] {1024});
             final int semi = l.indexOf(';');
@@ -210,44 +249,13 @@ public final class HttpClient {
                 throw new IOException("malformed chunk");
             }
             if (size <= 0) {
-                return false;
+                return Response.Cut.NO;
             }
-            if (copy(in, out, size, max, true)) {
-                return true;
+            final Response.Cut cut = copy(in, out, size, max, true);
+            if (cut != Response.Cut.NO) {
+                return cut;
             }
             line(in, new int[] {16});
-        }
-    }
-
-    /** A server that sends a byte now and then must not hold the scan. */
-    private static final class DeadlineStream extends java.io.FilterInputStream {
-        private final Socket socket;
-        private final long deadline;
-
-        DeadlineStream(Socket socket, long deadline) throws IOException {
-            super(socket.getInputStream());
-            this.socket = socket;
-            this.deadline = deadline;
-        }
-
-        private void arm() throws IOException {
-            final long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-            if (left <= 0) {
-                throw new SocketTimeoutException("the answer took too long");
-            }
-            socket.setSoTimeout((int) Math.min(left, Integer.MAX_VALUE));
-        }
-
-        @Override
-        public int read() throws IOException {
-            arm();
-            return super.read();
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            arm();
-            return super.read(b, off, len);
         }
     }
 }

@@ -15,18 +15,23 @@ import org.mhatta.hokorobi.Text;
 public final class Response {
     private static final Pattern CHARSET = Pattern.compile("charset=[\"']?([A-Za-z0-9._:-]{1,40})");
 
+    /** Whether the whole body was read. */
+    enum Cut { NO, AT_LIMIT, BROKEN }
+
     private final URI url;
     private final int status;
     private final List<Map.Entry<String, String>> headers;
     private final byte[] body;
-    private final boolean truncated;
+    private final Cut cut;
+    private final String unreadable;
 
-    Response(URI url, int status, List<Map.Entry<String, String>> headers, byte[] body, boolean truncated) {
+    Response(URI url, int status, List<Map.Entry<String, String>> headers, byte[] body, Cut cut, String unreadable) {
         this.url = url;
         this.status = status;
         this.headers = List.copyOf(headers);
         this.body = body;
-        this.truncated = truncated;
+        this.cut = cut;
+        this.unreadable = unreadable;
     }
 
     public URI url() {
@@ -62,9 +67,19 @@ public final class Response {
         return body;
     }
 
-    /** Whether there was more of the body than was read. */
+    /** Whether there was more of the body than was asked for. */
     public boolean truncated() {
-        return truncated;
+        return cut == Cut.AT_LIMIT;
+    }
+
+    /** Whether the connection broke before the end of the body. */
+    public boolean broken() {
+        return cut == Cut.BROKEN;
+    }
+
+    /** The compression that could not be undone, or null: the body is then not what the server meant. */
+    public String unreadable() {
+        return unreadable;
     }
 
     public boolean isRedirect() {

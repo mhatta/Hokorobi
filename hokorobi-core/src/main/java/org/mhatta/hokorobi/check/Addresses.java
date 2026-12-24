@@ -5,10 +5,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.mhatta.hokorobi.Context;
+import org.mhatta.hokorobi.Hosts;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.http.Response;
 
-/** IP addresses in headers and pages. */
+/** IPv4 and IPv6 addresses in headers and pages. */
 public final class Addresses implements Check {
     private static final Pattern IPV4 = Pattern.compile("(?<![\\w.-])(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})(?![\\w-]|\\.\\d)");
     /* "version 1.2.3.4", "v 1.2.3.4": not an address */
@@ -39,16 +40,39 @@ public final class Addresses implements Check {
             if (!valid || VERSION_BEFORE.matcher(s.substring(Math.max(0, m.start() - 12), m.start())).find()) {
                 continue;
             }
-            switch (kind(a)) {
-                case PUBLIC -> c.find("web.ip-address", header ? Severity.HIGH : Severity.MEDIUM, "A public IP address is shown",
-                        r.url(), m.group() + " " + place,
-                        "If it is this server's or yours, find what writes it (a proxy header, an error page, a template)"
-                                + " and remove it: it gives the location away.");
-                case PRIVATE -> c.find("web.private-address", Severity.LOW, "A private IP address is shown", r.url(),
-                        m.group() + " " + place, "Remove it: it tells how the network behind the service is laid out.");
-                default -> { }
+            report(c, r, kind(a), m.group(), place, header);
+        }
+        final Matcher six = Hosts.IPV6_IN_TEXT.matcher(s);
+        while (six.find()) {
+            final String a = Hosts.ipv6(six.group());
+            if (a != null) {
+                report(c, r, kind6(a), six.group(), place, header);
             }
         }
+    }
+
+    private static void report(Context c, Response r, Kind kind, String address, String place, boolean header) {
+        switch (kind) {
+            case PUBLIC -> c.find("web.ip-address", header ? Severity.HIGH : Severity.MEDIUM, "A public IP address is shown",
+                    r.url(), address + " " + place,
+                    "If it is this server's or yours, find what writes it (a proxy header, an error page, a template)"
+                            + " and remove it: it gives the location away.");
+            case PRIVATE -> c.find("web.private-address", Severity.LOW, "A private IP address is shown", r.url(),
+                    address + " " + place, "Remove it: it tells how the network behind the service is laid out.");
+            default -> { }
+        }
+    }
+
+    /** Of an address as {@link Hosts#ipv6} spells it. */
+    static Kind kind6(String a) {
+        final String[] g = a.split(":");
+        final int first = Integer.parseInt(g[0], 16);
+        if ((first & 0xFE00) == 0xFC00 || (first & 0xFFC0) == 0xFE80) {
+            return Kind.PRIVATE;
+        }
+        final int second = Integer.parseInt(g[1], 16);
+        final boolean documentation = first == 0x2001 && second == 0xDB8 || first == 0x3FFF && second < 0x1000;
+        return (first & 0xE000) == 0x2000 && !documentation ? Kind.PUBLIC : Kind.NEITHER;
     }
 
     enum Kind { PUBLIC, PRIVATE, NEITHER }

@@ -7,6 +7,7 @@ import java.util.Arrays;
 
 import org.jsoup.Jsoup;
 import org.mhatta.hokorobi.Context;
+import org.mhatta.hokorobi.Hosts;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.http.Response;
@@ -29,10 +30,14 @@ public final class OtherSites implements Check {
         } catch (EOFException e) {
             return; // the server hung up, as nginx does with "return 444": as it should be
         } catch (IOException e) {
-            c.report().notChecked("other sites of the server: " + e.getMessage());
+            c.report().failed("other sites of the server: " + e.getMessage());
             return;
         }
         if (own == null) {
+            return;
+        }
+        if (own.unreadable() != null || other.unreadable() != null) {
+            c.report().failed("other sites of the server: the answer was compressed and could not be read");
             return;
         }
         final String advice = "Make the server's default site an empty one that answers every unknown name with an error"
@@ -46,7 +51,7 @@ public final class OtherSites implements Check {
             }
             if (c.site().isClearnet(u)) {
                 c.find("web.other-site", Severity.HIGH, "An unknown Host header leads to a clearnet site", other.url(),
-                        "redirects to " + u.getHost(), advice);
+                        "redirects to " + Hosts.of(u), advice);
             }
             return;
         }

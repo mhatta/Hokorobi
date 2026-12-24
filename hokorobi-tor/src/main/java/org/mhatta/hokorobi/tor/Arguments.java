@@ -1,7 +1,11 @@
 package org.mhatta.hokorobi.tor;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -9,6 +13,9 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.subgraph.orchid.config.TorConfigBridgeLine;
+
+import org.mhatta.hokorobi.Known;
 import org.mhatta.hokorobi.Options;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Text;
@@ -26,24 +33,47 @@ final class Arguments {
             for it before anything else.  A server on this machine is reached directly,
             without Tor and without the file.
 
+            The address
+              --address-file FILE      read the address from a file, or with "-" from standard
+                                       input: it is then not in the list of processes, nor in
+                                       the shell's history
               --host NAME              the Host header for a server on this machine
-              --secrets-file FILE      strings that must not show up anywhere, one a line:
-                                       the server's IP address and host name, your name
-              --client-auth-file FILE  the key for a service with client authorization
-                                       (an .auth_private file as tor's)
-              --ports N,N,...          the ports to try besides the web, or "none"
-              --max-pages N            pages to read at most (40)
-              --max-images N           images to read at most (20)
-              --timeout SECONDS        for each connection and each answer (60)
-              --format text|json       (text)
-              --fail-on SEVERITY       exit with 1 for findings from this severity on:
-                                       info, low, medium (the default), high
-              --data-dir DIR           where Tor's state and the token's secret are kept
+              --key-dir DIR            in place of the token: the service's directory on its
+                                       server (HiddenServiceDir), of which only the file
+                                       "hostname" is read.  The address may then be left out
               --without-token          scan an onion service that has no token: only one you
                                        run, or whose operator agreed; the report says so
+              --client-auth-file FILE  the key for a service with client authorization
+                                       (an .auth_private file as tor's)
+
+            What to look at
+              --secrets-file FILE      strings that must not show up anywhere, one a line:
+                                       the server's IP address and host name, your name
+              --ports N,N,...          the ports to try besides the web, or "none"
+              --max-pages N            pages to read at most (40)
+              --max-files N            images and documents to read at most (20)
+              --timeout SECONDS        for each connection and each answer (60)
+              --max-minutes N          for the whole scan, without the start of Tor (60)
+
+            The report
+              --format text|json       (text)
+              --save FILE              also write the report as JSON to a file
+              --baseline FILE          an earlier report in JSON: tell what is new since.  With
+                                       the same file as --save, it need not exist yet
+              --accept-file FILE       findings to leave alone, one a line: ID, or ID PLACE; a
+                                       "*" at the end of PLACE stands for any rest
+              --fail-on SEVERITY       exit with 1 for new findings from this severity on:
+                                       info, low, medium (the default), high
+              --allow-incomplete       exit with 0, not 3, if something could not be checked
+
+            Tor
+              --bridges-file FILE      connect through bridges, one a line as from
+                                       bridges.torproject.org
+              --data-dir DIR           where Tor's state and the token's secret are kept
               --verbose                show Tor's log
 
-            Exit status: 0 nothing found from --fail-on on, 1 something found, 2 no scan.
+            Exit status: 0 nothing new found from --fail-on on; 1 something found; 2 no scan;
+            3 nothing found, but something that should have been checked could not be.
             """;
 
     static final class UsageException extends Exception {
@@ -69,6 +99,12 @@ final class Arguments {
     boolean json;
     boolean verbose;
     boolean withoutToken;
+    boolean allowIncomplete;
+    /** Whether the service's own directory was shown. */
+    boolean keyDir;
+    Known known = new Known();
+    Path save;
+    List<String> bridges = List.of();
     Severity failOn = Severity.MEDIUM;
     Path dataDir;
 
@@ -89,7 +125,11 @@ final class Arguments {
         };
         final Options d = Options.defaults();
         int pages = d.maxPages();
-        int images = d.maxImages();
+        int files = d.maxFiles();
+        int minutes = d.maxMinutes();
+        Path baseline = null;
+        Path keyDir = null;
+        List<Known.Accepted> accepted = List.of();
         int timeout = d.timeoutMillis();
         List<Integer> ports = d.ports();
         List<String> secrets = d.secrets();
@@ -98,14 +138,15 @@ final class Arguments {
         for (int i = 1; i < args.length; i++) {
             final String o = args[i];
             if (!o.startsWith("--")) {
-                if (target != null) {
-                    throw new UsageException("one address at a time");
-                }
-                target = o;
+                target = one(target, o);
                 continue;
             }
             if (o.equals("--without-token")) {
                 a.withoutToken = true;
+                continue;
+            }
+            if (o.equals("--allow-incomplete")) {
+                a.allowIncomplete = true;
                 continue;
             }
             if (o.equals("--verbose")) {
@@ -122,7 +163,15 @@ final class Arguments {
                 case "--client-auth-file" -> authFile = Path.of(v);
                 case "--ports" -> ports = ports(v);
                 case "--max-pages" -> pages = number(o, v, 1, 10_000);
-                case "--max-images" -> images = number(o, v, 0, 10_000);
+                // --max-images: its name in 0.1.0
+                case "--max-files", "--max-images" -> files = number(o, v, 0, 10_000);
+                case "--max-minutes" -> minutes = number(o, v, 1, 10_000);
+                case "--address-file" -> target = one(target, address(v));
+                case "--key-dir" -> keyDir = Path.of(v);
+                case "--baseline" -> baseline = Path.of(v);
+                case "--save" -> a.save = Path.of(v);
+                case "--accept-file" -> accepted = accepted(Path.of(v));
+                case "--bridges-file" -> a.bridges = bridges(Path.of(v));
                 case "--timeout" -> timeout = 1000 * number(o, v, 1, 600);
                 case "--format" -> {
                     if (!v.equals("text") && !v.equals("json")) {
@@ -141,6 +190,10 @@ final class Arguments {
                 default -> throw new UsageException("unknown option: " + o);
             }
         }
+        if (keyDir != null) {
+            target = keyDir(keyDir, target);
+            a.keyDir = true;
+        }
         if (target == null) {
             throw new UsageException("an address is missing");
         }
@@ -148,8 +201,113 @@ final class Arguments {
         if (authFile != null) {
             a.clientAuthKey = clientAuthKey(authFile, a.onion);
         }
-        a.options = new Options(pages, images, timeout, ports, secrets);
+        if (a.keyDir && a.onion == null) {
+            throw new UsageException("--key-dir is for an onion service");
+        }
+        a.options = new Options(pages, files, timeout, minutes, ports, secrets);
+        a.known = known(baseline, accepted, a.save, a.name());
         return a;
+    }
+
+    private static String one(String before, String target) throws UsageException {
+        if (before != null) {
+            throw new UsageException("one address at a time");
+        }
+        return target;
+    }
+
+    /** How a report names the target. */
+    String name() {
+        return onion != null ? onion : hostHeader == null ? local.toString() : local + " as " + hostHeader;
+    }
+
+    private static String address(String file) throws UsageException {
+        final List<String> l;
+        if (file.equals("-")) {
+            try {
+                l = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).lines().limit(100).toList();
+            } catch (UncheckedIOException e) {
+                throw new UsageException("cannot read the address from standard input");
+            }
+        } else {
+            l = lines(Path.of(file));
+        }
+        final List<String> addresses = l.stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
+        if (addresses.size() != 1) {
+            throw new UsageException("the address file must hold one address, and holds " + addresses.size());
+        }
+        return addresses.get(0);
+    }
+
+    /* Only who may read tor's files on the server can do this.  The secret key is never opened. */
+    private static String keyDir(Path dir, String target) throws UsageException {
+        final String host = Text.lower(address(dir.resolve("hostname").toString()));
+        if (!OrchidTransport.isOnion(host)) {
+            throw new UsageException(dir + " is not the directory of a version 3 onion service");
+        }
+        if (target == null) {
+            return host;
+        }
+        final Arguments t = new Arguments();
+        t.target(target);
+        if (t.onion == null || !OrchidTransport.service(t.onion).equals(host)) {
+            throw new UsageException(dir + " belongs to another onion service");
+        }
+        return target;
+    }
+
+    private static List<Known.Accepted> accepted(Path file) throws UsageException {
+        final List<Known.Accepted> l = new ArrayList<>();
+        for (String s : lines(file)) {
+            final String t = s.strip();
+            if (t.isEmpty() || t.startsWith("#")) {
+                continue;
+            }
+            final String[] p = t.split("\\s+", 2);
+            if (!p[0].matches("[a-z]+(-[a-z]+)+|[a-z]+(\\.[a-z]+(-[a-z]+)*)")) {
+                throw new UsageException("not the name of a finding in " + file + ": " + Text.clean(p[0], 60));
+            }
+            l.add(new Known.Accepted(p[0], p.length > 1 ? p[1] : null));
+        }
+        return l;
+    }
+
+    private static List<String> bridges(Path file) throws UsageException {
+        final List<String> l = new ArrayList<>();
+        for (String s : lines(file)) {
+            final String t = s.strip();
+            if (t.isEmpty() || t.startsWith("#")) {
+                continue;
+            }
+            try {
+                TorConfigBridgeLine.parse(t);
+            } catch (IllegalArgumentException e) {
+                // Not the line itself: a bridge is a secret
+                throw new UsageException("line " + (lines(file).indexOf(s) + 1) + " of the bridges file is not a bridge line");
+            }
+            l.add(t);
+        }
+        if (l.isEmpty()) {
+            throw new UsageException("the bridges file has no bridge");
+        }
+        return l;
+    }
+
+    private static Known known(Path baseline, List<Known.Accepted> accepted, Path save, String target) throws UsageException {
+        // The first of a series of scans has nothing to compare with
+        if (baseline == null || baseline.equals(save) && !Files.exists(baseline)) {
+            return new Known(null, accepted);
+        }
+        final Known k;
+        try {
+            k = new Known(String.join("\n", lines(baseline)), accepted);
+        } catch (IllegalArgumentException e) {
+            throw new UsageException(baseline + " is not a report that Hokorobi wrote as JSON: " + e.getMessage());
+        }
+        if (!target.equals(k.target())) {
+            throw new UsageException(baseline + " is a report on another address");
+        }
+        return k;
     }
 
     private void target(String t) throws UsageException {

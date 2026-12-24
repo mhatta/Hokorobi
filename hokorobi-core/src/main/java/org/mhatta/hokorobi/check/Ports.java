@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 
 import org.mhatta.hokorobi.Context;
 import org.mhatta.hokorobi.Finding;
+import org.mhatta.hokorobi.Report;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Site;
 import org.mhatta.hokorobi.Text;
@@ -55,20 +56,25 @@ public final class Ports implements Check {
             } catch (ConnectFailure e) {
                 switch (e.kind()) {
                     case CLOSED -> { }
-                    case SERVER_DOWN -> c.report().add(new Finding("port.server-down", Severity.INFO,
-                            "A port of the service has no server behind it", where, "",
-                            "Remove the port if it is no longer used: whatever listens there next is published."));
+                    case SERVER_DOWN -> serverDown(c.report(), port);
                     default -> {
                         unreachable++;
-                        c.report().notChecked(where + ": " + e.getMessage());
+                        c.report().failed(where + ": " + e.getMessage());
                     }
                 }
             } catch (IOException e) {
                 unreachable++;
-                c.report().notChecked(where + ": " + e.getMessage());
+                c.report().failed(where + ": " + e.getMessage());
             }
         }
         c.report().count("ports tried", c.options().ports().size() - unreachable);
+    }
+
+    /** The service has the port, and nothing answers behind it. */
+    public static void serverDown(Report report, int port) {
+        report.add(new Finding("port.server-down", Severity.INFO, "A port of the service has no server behind it",
+                "port " + port, "",
+                "Remove the port if it is no longer used: whatever listens there next is published."));
     }
 
     private static void open(Context c, int port, String where, String banner) {

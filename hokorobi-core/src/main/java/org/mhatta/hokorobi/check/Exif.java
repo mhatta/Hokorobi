@@ -12,18 +12,13 @@ import java.util.Map;
 import java.util.Set;
 
 import org.mhatta.hokorobi.Severity;
+import org.mhatta.hokorobi.check.Metadata.Item;
 
 /**
- * The Exif data of a JPEG or PNG file, as far as it tells of a person, a
+ * The Exif data of a JPEG, PNG or WebP file, as far as it tells of a person, a
  * place or a device.  The file may be cut or malformed: what can be read is.
  */
 final class Exif {
-    /**
-     * @param what  the kind of data
-     * @param value what it says, or "" for what a report should not repeat
-     */
-    record Item(Severity severity, String what, String value) {}
-
     private record Tag(Severity severity, String what, boolean showValue) {}
 
     private static final int GPS_IFD = 0x8825;
@@ -49,6 +44,15 @@ final class Exif {
 
     private Exif(ByteBuffer tiff) {
         this.tiff = tiff;
+    }
+
+    static boolean isImage(byte[] b) {
+        return b.length > 12 && ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 || Arrays.equals(Arrays.copyOf(b, 8), PNG) || isWebp(b));
+    }
+
+    private static boolean isWebp(byte[] b) {
+        return b.length > 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P';
     }
 
     static List<Item> read(byte[] file) {
@@ -92,6 +96,20 @@ final class Exif {
                     return part(b, (int) at + 8, (int) Math.min(length, Integer.MAX_VALUE));
                 }
                 at += 12 + length;
+            }
+        }
+        if (isWebp(b.array())) {
+            final ByteBuffer le = b.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+            long at = 12;
+            while (at + 8 <= b.limit()) {
+                final long length = le.getInt((int) at + 4) & 0xFFFFFFFFL;
+                if (b.getInt((int) at) == 0x45584946) { // EXIF
+                    // Some programs put the header of a JPEG segment before the data
+                    final int from = (int) at + 8;
+                    final int skip = from + 6 <= b.limit() && Arrays.equals(Arrays.copyOfRange(b.array(), from, from + 6), EXIF) ? 6 : 0;
+                    return part(b, from + skip, (int) Math.min(length, Integer.MAX_VALUE) - skip);
+                }
+                at += 8 + length + (length & 1);
             }
         }
         return null;

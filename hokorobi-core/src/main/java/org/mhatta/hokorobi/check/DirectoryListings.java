@@ -12,6 +12,8 @@ import org.mhatta.hokorobi.http.Response;
 /** Directories that the server lists: those the site's own files are in. */
 public final class DirectoryListings implements Check {
     private static final int MAX_DIRECTORIES = 15;
+    private static final int MAX_KNOWN = 1000;
+    private static final int MAX_DEPTH = 8;
     private static final Pattern LISTING =
             Pattern.compile("(?i)<(title|h1)>\\s*(index of /|directory listing for /|directory: /)");
 
@@ -26,8 +28,11 @@ public final class DirectoryListings implements Check {
             if (!l.to().getAuthority().equalsIgnoreCase(c.site().http().base().getAuthority())) {
                 continue;
             }
+            if (directories.size() >= MAX_KNOWN) {
+                break;
+            }
             String p = l.to().getRawPath();
-            while (p != null && p.lastIndexOf('/') > 0) {
+            for (int i = 0; i < MAX_DEPTH && p != null && p.lastIndexOf('/') > 0; i++) {
                 p = p.substring(0, p.lastIndexOf('/'));
                 directories.add(p + "/");
             }

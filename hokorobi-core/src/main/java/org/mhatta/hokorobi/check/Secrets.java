@@ -11,6 +11,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.mhatta.hokorobi.Context;
+import org.mhatta.hokorobi.Hosts;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.http.Response;
@@ -59,12 +60,17 @@ public final class Secrets implements Check {
         final String text = Text.lower(latin1);
         for (int i = 0; i < secrets.size(); i++) {
             final String s = Text.lower(new String(secrets.get(i).getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1));
-            if (text.contains(s)) {
+            if (text.contains(s) || hasAddress(latin1, Hosts.ipv6(secrets.get(i)))) {
                 c.report().add(new org.mhatta.hokorobi.Finding("own-secret", Severity.HIGH,
                         "Something you listed as secret is shown", where, "entry " + (i + 1) + " of your list, " + place,
                         "Find what writes it there and remove it."));
             }
         }
+    }
+
+    /* An IPv6 address has many spellings */
+    private static boolean hasAddress(String text, String address) {
+        return address != null && Hosts.IPV6_IN_TEXT.matcher(text).results().anyMatch(m -> address.equals(Hosts.ipv6(m.group())));
     }
 
     /** Whether the checksum of a Bitcoin private key in wallet import format is right. */

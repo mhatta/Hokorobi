@@ -20,7 +20,7 @@ public final class ErrorPages implements Check {
 
     @Override
     public void run(Context c) {
-        c.probe(MISSING);
+        c.page(MISSING);
         for (Response r : c.site().responses()) {
             if (!r.isText()) {
                 continue;

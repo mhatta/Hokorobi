@@ -31,15 +31,21 @@ trap stop EXIT
 if [ "${CHUTNEY_IPV4_ONLY:-0}" = 1 ]; then
     sed -i -E 's/^(OrPort|DirPort) ([0-9]+)$/\1 127.0.0.1:\2/' net/nodes/*/torrc
 fi
-# The ports of ChutneyCheck: a web site, a mail server, TLS, and a port with
-# no server behind it.  They follow the service's HiddenServiceDir line.
+# The ports of ChutneyCheck: a web site, a mail server, TLS, a port with no
+# server behind it, and TLS that never ends.  They follow the service's
+# HiddenServiceDir line.  A second service has no web server.
 for torrc in net/nodes/*h/torrc; do
     cat >> "$torrc" <<'PORTS'
 HiddenServicePort 80 127.0.0.1:4747
 HiddenServicePort 25 127.0.0.1:4748
 HiddenServicePort 6379 127.0.0.1:4749
 HiddenServicePort 443 127.0.0.1:4750
+HiddenServicePort 8443 127.0.0.1:4751
 PORTS
+    cat >> "$torrc" <<SERVICE
+HiddenServiceDir $(cd "$(dirname "$torrc")" && pwd)/mail_service
+HiddenServicePort 25 127.0.0.1:4748
+SERVICE
 done
 ./chutney start "$network"
 ./chutney wait_for_bootstrap "$network"

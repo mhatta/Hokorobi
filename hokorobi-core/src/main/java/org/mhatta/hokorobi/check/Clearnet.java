@@ -4,6 +4,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.mhatta.hokorobi.Context;
+import org.mhatta.hokorobi.Hosts;
 import org.mhatta.hokorobi.Link;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Site;
@@ -21,7 +22,7 @@ public final class Clearnet implements Check {
         for (Link l : site.links()) {
             if (l.loaded() && site.isClearnet(l.to())) {
                 c.find("web.clearnet-resource", Severity.MEDIUM, "A page loads something from the clearnet", l.from(),
-                        l.to().getHost(),
+                        Hosts.of(l.to()),
                         "Serve it from the onion service itself.  That host sees each visit, and who else loads the"
                                 + " same thing; if it is your own, it ties the two sites together.");
             }
@@ -32,7 +33,7 @@ public final class Clearnet implements Check {
                     final java.net.URI to = r.url().resolve(r.header("Location"));
                     if (site.isClearnet(to)) {
                         c.find("web.clearnet-redirect", Severity.MEDIUM, "The site redirects to the clearnet", r.url(),
-                                to.getHost(), "Unless this is meant, give the application the onion address as its base"
+                                Hosts.of(to), "Unless this is meant, give the application the onion address as its base"
                                         + " URL.  A redirect to a clearnet name is how many sites give their server away.");
                     }
                 } catch (IllegalArgumentException e) {
