@@ -2,7 +2,7 @@
 
 A release is a signed tag and, on GitHub, `hokorobi-VERSION.zip` with
 `SHA256SUMS` and its signature.  Nothing goes to Maven Central.  The examples
-are for 0.1.0.
+are for 0.2.0.
 
 Make a release only when all three hold:
 
@@ -24,6 +24,16 @@ Make a release only when all three hold:
    done
    ```
 
+   They must be the files that `gradle/verification-metadata.xml` names, or no
+   one can build the release.  Each line must end in 1:
+
+   ```sh
+   for a in orchid orchid-pow; do
+       sum=$(curl -sf "https://repo1.maven.org/maven2/org/mhatta/$a/$v/$a-$v.jar" | sha256sum | cut -d' ' -f1)
+       echo "$a $sum $(grep -c "$sum" gradle/verification-metadata.xml)"
+   done
+   ```
+
    A copy in `~/.m2` hides a missing one.  Look for it, and move it away if
    there is one:
 
@@ -39,7 +49,7 @@ Make a release only when all three hold:
    ```sh
    grep -n "version = \|orchidVersion = \|jsoupVersion = " build.gradle
    head -5 CHANGELOG.md
-   git commit -am "Release 0.1.0"
+   git commit -am "Release 0.2.0"
    ```
 
 3. **CI.**  It runs on pushes to `master`, not on tags: push first, and tag
@@ -58,7 +68,7 @@ Make a release only when all three hold:
    git clone git@github.com:mhatta/hokorobi.git /tmp/hokorobi-release
    cd /tmp/hokorobi-release
    ./gradlew build :hokorobi-tor:distZip
-   unzip -l hokorobi-tor/build/distributions/hokorobi-0.1.0.zip
+   unzip -l hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
    ```
 
    It holds `bin/`, five jars in `lib/` (`hokorobi-core`, `hokorobi-tor`,
@@ -75,8 +85,8 @@ By hand, over the real Tor network, with an onion service of your own.  Use
 the zip that will be published:
 
 ```sh
-unzip -d /tmp/hokorobi-live hokorobi-tor/build/distributions/hokorobi-0.1.0.zip
-cd /tmp/hokorobi-live/hokorobi-0.1.0
+unzip -d /tmp/hokorobi-live hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
+cd /tmp/hokorobi-live/hokorobi-0.2.0
 bin/hokorobi --version
 ```
 
@@ -90,6 +100,9 @@ bin/hokorobi --version
 | 6 | `scan --format json` | JSON that `python3 -m json.tool` accepts |
 | 7 | `scan` an onion address of a service that is stopped | an explanation, exit status 2 |
 | 8 | `scan http://127.0.0.1:PORT` on the server | a report without Tor being started |
+| 9 | `scan --baseline t.json --save t.json` twice | the second report says that nothing new was found, exit status 0 |
+| 10 | `scan --bridges-file FILE` with a bridge of your own or from bridges.torproject.org | a report |
+| 11 | `scan --secrets-file FILE` with the server's IP address and host name in it | a report in which neither can be found |
 
 Note the date, the tor version of the service and anything odd in the notes
 of the release.
@@ -99,23 +112,24 @@ of the release.
 ```sh
 cd /tmp/hokorobi-release
 test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/master | cut -f1)" && echo same
-git tag -s v0.1.0 -m "Hokorobi 0.1.0"
-git tag -v v0.1.0
-git push origin v0.1.0
+git tag -s v0.2.0 -m "Hokorobi 0.2.0"
+git tag -v v0.2.0
+git push origin v0.2.0
 
 cd hokorobi-tor/build/distributions
-sha256sum hokorobi-0.1.0.zip > SHA256SUMS
-gpg --armor --detach-sign SHA256SUMS
+sha256sum hokorobi-0.2.0.zip > SHA256SUMS
+gpg --local-user 643CD2E8DDCB00F8F158121BDDAE12626E141035 --armor --detach-sign SHA256SUMS
 ```
 
 `same` must be printed: otherwise `master` has moved since the zip was
-tested.  The clone does not have the settings of your working copy: if git
+tested.  The key is the one whose fingerprint is in the README; if it ever
+changes, change it there too, in a commit that the old key signs.  The clone does not have the settings of your working copy: if git
 asks who you are, set `user.name`, `user.email` and `user.signingkey` in it.  Then write the notes from the changelog and publish:
 
 ```sh
-gh release create v0.1.0 --repo mhatta/hokorobi --verify-tag \
-    --title "Hokorobi 0.1.0" --notes-file NOTES.md \
-    hokorobi-0.1.0.zip SHA256SUMS SHA256SUMS.asc
+gh release create v0.2.0 --repo mhatta/hokorobi --verify-tag \
+    --title "Hokorobi 0.2.0" --notes-file NOTES.md \
+    hokorobi-0.2.0.zip SHA256SUMS SHA256SUMS.asc
 ```
 
 Add `--prerelease` as long as Hokorobi is experimental, if it should not be
@@ -138,16 +152,34 @@ shown as the latest stable release.
 
 Never move or reuse a published tag.  Say what is wrong at the top of the
 release's notes, mark the release as a pre-release, and publish the next patch
-version (0.1.1).
+version (0.2.1).
 
 ## Reproducible builds
 
-The same tag gives the same zip, byte for byte, when it is built with the
-same JDK version (17 for 0.1.x):
+The same tag gives the same zip, byte for byte, when it is built with the same
+JDK version (17):
 
 ```sh
 git clone https://github.com/mhatta/hokorobi && cd hokorobi
-git checkout v0.1.0
+git checkout v0.2.0
 ./gradlew :hokorobi-tor:distZip
-sha256sum hokorobi-tor/build/distributions/hokorobi-0.1.0.zip
+sha256sum hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
 ```
+
+This does not hold for 0.1.0, whose archives were compressed: the result
+depended on the zlib of the machine.  Unpacked, the contents are the same.
+
+## Libraries
+
+`gradle/verification-metadata.xml` holds the SHA-256 of every library, and the
+build stops at any other file.  For a new version of one:
+
+1. Change the version in `build.gradle`.
+2. `./gradlew --write-verification-metadata sha256 build` adds the new hashes.
+   It writes down whatever it was given: compare them with the publisher's
+   (Maven Central has a `.sha256` or `.sha1` beside each file), and make sure
+   that no copy in `~/.m2` was used.
+3. Remove the old entries.
+
+To try an Orchid that is not published, use `-PorchidDir=../Orchid`, which
+needs no hash.

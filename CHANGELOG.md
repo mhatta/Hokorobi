@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+Repairs what a security audit of 0.1.0 found, and compares a scan with the one
+before.
+
+Changes to mind when you upgrade:
+
+- **New exit status 3**: nothing was found, but something that should have been
+  checked could not be.  0.1.0 answered 0.  `--allow-incomplete` brings that
+  back.
+- Port 443 is scanned besides port 80, so a scan may find more and take longer.
+- `--max-images` is now `--max-files` and counts PDF files as well.  The old
+  name still works.
+
+Repaired:
+
+- Pages that a server sends compressed although it was told not to were not
+  read, and nothing said so.  gzip and deflate are now unpacked, and anything
+  else is reported.
+- Pages of more than 512 KB, links that were left alone, and links that are too
+  long were left out without a word.  They are now under "Not checked".  Fewer
+  links are left alone: `/css/reset.css` is read.
+- Strings of `--secrets-file` appeared in the report when another check found
+  them, and so did values in URLs (`?session=...`).  They are blanked.
+- A server that sent its TLS handshake very slowly could hold a scan for ever.
+  Each answer now has a limit as a whole, and so has the scan (`--max-minutes`,
+  60).
+- Huge pages could fill the memory; Hokorobi then ended with exit status 1 and
+  no report.  Links, findings and what is kept in memory have limits, and an
+  unexpected failure gives exit status 2.
+- Of files that should not be there (keys, `.env`), no more is read than it
+  takes to recognize them.
+- Links to host names with an underscore were overlooked.
+
+New:
+
+- `--baseline` and `--save`: tell what is new since an earlier report.
+  `--accept-file`: findings to leave alone.
+- `web.admin-page`: Munin, AWStats, Webalizer, HAProxy's statistics, SmokePing,
+  phpMyAdmin, phpPgAdmin, Adminer and PHP-FPM's status.
+- `web.document-metadata`: author, program and time zone of PDF files.
+  Metadata of WebP images, and XMP in images.
+- IPv6 addresses in headers and pages, and in `--secrets-file` in any spelling.
+- Services without a web server can be scanned, with `--key-dir` on their
+  server in place of the token.
+- `--bridges-file`: connect through bridges.
+- `--address-file`: keep the address off the command line.
+- JSON reports have `status`, `complete` and `gone`, and up to 100 places of a
+  finding instead of 5.  The format is still 1, and reports of 0.1.0 can be
+  used with `--baseline`.
+
+The release:
+
+- The jars and the zip are not compressed any more, so that they do not depend
+  on the zlib of the machine that builds them.
+- The build checks the SHA-256 of every library
+  (`gradle/verification-metadata.xml`).
+- The fingerprint of the signing key is in the README.
+
 ## 0.1.0 (2026-12-24)
 
 First version, experimental.

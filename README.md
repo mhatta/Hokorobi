@@ -9,7 +9,7 @@ version 3 onion services, and shares no code with it.
 Hokorobi is written in Java and reaches the Tor network through
 [Orchid](https://github.com/mhatta/Orchid): there is no `tor` to install.
 
-**Status: experimental (0.1.0).**  Expect false alarms and gaps.
+**Status: experimental (0.2.0).**  Expect false alarms and gaps.
 
 ## It is for the services you run
 
@@ -20,16 +20,21 @@ Hokorobi is written in Java and reaches the Tor network through
   report notes it.
 - It only reads: GET requests, and the greetings of other ports.  It tries no
   login and exploits nothing.  Links that look as if they changed something
-  (`logout`, `delete`, ...) are left alone.
+  (`/logout`, `?action=delete`, ...) are left alone, and the report says so.
 - It connects to the service and nowhere else, whatever the pages link to.
 - It does not compare sites with each other or keep what it finds.
 - Reports say where a key, a position or a name is shown, but do not repeat it.
+  The strings of `--secrets-file` and the values in the query of a URL
+  (`?session=...`) are blanked in every line.
+- A report says what could not be checked, and the exit status tells a scan
+  that is not complete from a clean one.
 
 ## Use
 
 Java 17 or later is needed.  Unpack `hokorobi-VERSION.zip` from the
-[releases](https://github.com/mhatta/hokorobi/releases) and run
-`bin/hokorobi`, or build it:
+[releases](https://github.com/mhatta/hokorobi/releases) (see
+[below](#checking-a-release) how to check it) and run `bin/hokorobi`, or build
+it:
 
 ```
 ./gradlew installDist
@@ -55,12 +60,58 @@ The most useful option is `--secrets-file`: a file with strings that must not
 show up anywhere, one a line, such as the server's IP address, its host name
 and your name.  Hokorobi looks for them in every page, header, image and
 greeting.  They are not sent anywhere, and the report names them by their
-line number.
+number in the list.  Text inside PDF files is not searched.
 
-`hokorobi --help` lists the options.  The exit status is 0 if nothing was
-found from `--fail-on` (medium) on, 1 if something was, and 2 if there was no
-scan, so that it can be run from cron or a CI job.  `--format json` is for
-programs.
+`hokorobi --help` lists the options.  `--format json` is for programs.
+
+An address given on the command line stays in the shell's history, and other
+users of the machine may see it while Hokorobi runs.  `--address-file FILE`
+reads it from a file, and `--address-file -` from standard input.
+
+`--bridges-file FILE` connects to Tor through bridges, one a line as
+[bridges.torproject.org](https://bridges.torproject.org/) gives them.
+
+### From cron
+
+```
+hokorobi scan --address-file address --baseline last.json --save last.json
+```
+
+compares each scan with the one before: what is new is reported in full, the
+rest in one line each.  The first run has nothing to compare with.  When a
+scan is not complete, what it missed counts as new when it is seen again.
+
+Findings that are to stay as they are go into a file for `--accept-file`: the
+name of the finding, and if only one place is meant, the place as the report
+shows it.  A `*` at its end stands for any rest.
+
+```
+# I know, and it is meant
+tor.no-pow
+port.open port 22
+web.image-metadata http://youraddress.onion/gallery/*
+```
+
+| Exit status | |
+|---|---|
+| 0 | nothing new from `--fail-on` (medium) on |
+| 1 | something new was found |
+| 2 | no scan: the service could not be reached, there is no token, ... |
+| 3 | nothing new was found, but something that should have been checked could not be (0 with `--allow-incomplete`) |
+
+What is left out because of a limit (`--max-pages`, `--max-files`, 512 KB of a
+page) is listed under "Not checked" and does not count as a failure.
+
+### A service without a web server
+
+There is nowhere to put the token.  On the server itself, `--key-dir` takes its
+place: whoever can read the directory of the service may scan it.  Only the
+file `hostname` in it is read, never the key.  As the user that tor runs as,
+on Debian for example:
+
+```
+sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
+```
 
 ## What it looks for
 
@@ -73,12 +124,14 @@ programs.
 | `web.private-key` | PEM, OpenSSH, PGP and Bitcoin (WIF) private keys on pages |
 | `web.exposed-file`, `web.phpinfo` | `.git`, `.svn`, `.env`, `.htpasswd`, `.DS_Store`, `phpinfo()` |
 | `web.mod-status`, `web.nginx-status` | status pages, which take every visitor for a local one |
+| `web.admin-page` | Munin, AWStats, Webalizer, HAProxy, SmokePing, phpMyAdmin, phpPgAdmin, Adminer, PHP-FPM: often open to "local" clients only |
 | `web.other-site` | another site of the server answers to an unknown Host header |
 | `web.server-signature`, `web.stack-trace` | what error pages tell |
 | `web.directory-listing` | listed directories |
 | `web.clearnet-redirect`, `web.cookie-domain`, `web.clearnet-resource`, `web.analytics-id` | ties to the clearnet |
-| `web.ip-address`, `web.private-address` | IPv4 addresses in headers and pages |
-| `web.image-metadata` | Exif in JPEG and PNG: position, serial numbers, names |
+| `web.ip-address`, `web.private-address` | IPv4 and IPv6 addresses in headers and pages |
+| `web.image-metadata` | Exif and XMP in JPEG, PNG and WebP: position, serial numbers, names |
+| `web.document-metadata` | author, program and time zone in PDF |
 | `web.software` | versions in headers |
 | `tls.certificate-names` | clearnet names in the certificate of port 443 |
 | `port.open`, `port.server-down`, `port.banner-host-name` | other ports of the service |
@@ -89,13 +142,11 @@ programs.
   mistakes.  Attacks on the network itself (traffic confirmation, guard
   discovery) are out of its reach.
 - Pages behind a login, forms, and pages that JavaScript makes are not read.
-- IPv6 addresses, and metadata in WebP, PDF and video files, are not looked at.
+- Metadata in video and office files is not looked at.
 - SSH host keys are not read, only the version.
-- Only one web server is scanned: port 80, or 443 if there is no 80 or it only
-  redirects to 443.
-- A service without a web server cannot be scanned: there is nowhere to put
-  the token.
-- There is no option for bridges yet.
+- Web servers are looked for at ports 80 and 443 only.
+- Settings on the server that no visitor can see (torrc, the web server's
+  configuration) are not checked yet; that comes next.
 - I2P is planned (a transport of its own, and a router plugin that also
   checks the settings of the tunnels), and not there yet.
 
@@ -116,6 +167,20 @@ To build against an Orchid checkout: `./gradlew build -PorchidDir=../Orchid`.
 `-Pjdk=21` uses another JDK than 17.
 
 How to make a release: [doc/RELEASING.md](doc/RELEASING.md).
+
+## Checking a release
+
+`SHA256SUMS` is signed with the key
+
+```
+643C D2E8 DDCB 00F8 F158  121B DDAE 1262 6E14 1035
+```
+
+which also signs the tags of Hokorobi and Orchid.
+
+```
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
+```
 
 ## Licence
 
