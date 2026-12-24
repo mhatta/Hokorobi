@@ -60,6 +60,8 @@ public class ArgumentsTest {
             assertEquals(List.of("192.0.2.1", "mail.example.com"), a.options.secrets());
             assertEquals(5000, a.options.timeoutMillis());
             assertEquals(Severity.LOW, a.failOn);
+            assertEquals(false, a.withoutToken);
+            assertEquals(true, Arguments.parse(new String[] {"scan", "--without-token", ONION}, DIR).withoutToken);
             assertEquals("D".repeat(52), a.clientAuthKey);
             assertEquals(List.of(), Arguments.parse(new String[] {"scan", "--ports", "none", ONION}, DIR).options.ports());
             refused("scan", "--client-auth-file", secrets.toString(), ONION);

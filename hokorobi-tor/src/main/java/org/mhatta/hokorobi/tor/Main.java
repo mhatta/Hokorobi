@@ -141,18 +141,20 @@ public final class Main {
         final OrchidTransport t = new OrchidTransport(tor, a.onion);
         final Scanner scanner = new Scanner(t, a.options, Main::progress);
         final HttpClient http;
-        progress("looking for the token");
+        progress("looking for the web server");
         try {
             http = scanner.findWeb();
         } catch (IOException e) {
-            throw new NoScanException("there is no web server to look for the token on: " + e.getMessage());
+            throw new NoScanException("there is no web server to scan: " + e.getMessage());
         }
-        if (!ownership.isProven(http, a.onion)) {
+        final Report r = new Report(a.onion);
+        if (a.withoutToken) {
+            progress("scanning without a token: only for a service you run, or whose operator agreed");
+            r.notChecked("who runs the service: scanned without a token");
+        } else if (!ownership.isProven(http, a.onion)) {
             throw new NoScanException("the site has no valid token at " + Ownership.PATH
                     + ": run \"hokorobi token " + a.onion + "\" first");
         }
-
-        final Report r = new Report(a.onion);
         DescriptorCheck.check(info, a.onion, r);
         scanner.scan(http, r);
         return r;

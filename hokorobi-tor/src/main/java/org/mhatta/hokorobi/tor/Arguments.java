@@ -38,6 +38,8 @@ final class Arguments {
               --fail-on SEVERITY       exit with 1 for findings from this severity on:
                                        info, low, medium (the default), high
               --data-dir DIR           where Tor's state and the token's secret are kept
+              --without-token          scan an onion service that has no token: only one you
+                                       run, or whose operator agreed; the report says so
               --verbose                show Tor's log
 
             Exit status: 0 nothing found from --fail-on on, 1 something found, 2 no scan.
@@ -65,6 +67,7 @@ final class Arguments {
     Options options;
     boolean json;
     boolean verbose;
+    boolean withoutToken;
     Severity failOn = Severity.MEDIUM;
     Path dataDir;
 
@@ -94,6 +97,10 @@ final class Arguments {
                     throw new UsageException("one address at a time");
                 }
                 target = o;
+                continue;
+            }
+            if (o.equals("--without-token")) {
+                a.withoutToken = true;
                 continue;
             }
             if (o.equals("--verbose")) {

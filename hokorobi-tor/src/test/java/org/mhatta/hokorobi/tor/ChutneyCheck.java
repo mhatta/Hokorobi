@@ -76,6 +76,11 @@ public final class ChutneyCheck {
             new OrchidTransport(tor, "www." + onion).connect(80, Transport.Channel.WEB, 60_000).close();
             check("a subdomain is reached", true);
 
+            final Report open = Main.scanOnion(tor, Arguments.parse(
+                    new String[] {"scan", "--without-token", "--ports", "none", onion}, data), ownership);
+            check("a scan without the token when asked for, and the report says so",
+                    !open.groups().isEmpty() && open.notChecked().toString().contains("without a token"));
+
             site.html(Ownership.PATH, ownership.code(onion));
             final long start = System.nanoTime();
             final Report r = Main.scanOnion(tor, a, ownership);

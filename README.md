@@ -14,7 +14,10 @@ Hokorobi is written in Java and reaches the Tor network through
 ## It is for the services you run
 
 - Before a scan, Hokorobi looks for a token on the site, which only your copy
-  of Hokorobi can make.  Without it there is no scan.
+  of Hokorobi can make.  By default there is no scan without it.
+  Where you cannot put a file on the site, `--without-token` scans all the
+  same.  Use it only for a service you run or whose operator agreed; the
+  report notes it.
 - It only reads: GET requests, and the greetings of other ports.  It tries no
   login and exploits nothing.  Links that look as if they changed something
   (`logout`, `delete`, ...) are left alone.
