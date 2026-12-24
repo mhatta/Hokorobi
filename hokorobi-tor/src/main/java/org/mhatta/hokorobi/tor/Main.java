@@ -90,7 +90,9 @@ public final class Main {
         if (worst != null && worst.compareTo(a.failOn) >= 0) {
             return 1;
         }
-        return r.isComplete() || a.allowIncomplete ? 0 : 3;
+        final Severity hidden = a.known.worstNotListed(r);
+        final boolean complete = r.isComplete() && (hidden == null || hidden.compareTo(a.failOn) < 0);
+        return complete || a.allowIncomplete ? 0 : 3;
     }
 
     /* Whole or not at all: it may be what the next scan is compared with */
@@ -152,6 +154,7 @@ public final class Main {
         try {
             tor.getConfig().setDataDirectory(state.toFile());
             configure(tor.getConfig(), a);
+            checkBridges(a.bridges.size(), tor.getUnusableBridges(), tor.getBridgesWithoutFingerprint());
             progress("connecting to Tor");
             tor.start();
             tor.waitUntilReady(BOOTSTRAP_MILLIS);
@@ -160,6 +163,21 @@ public final class Main {
             throw new NoScanException("Tor did not connect in time (" + tor.getBootstrapPercent() + "%)");
         } finally {
             tor.close();
+        }
+    }
+
+    /* Orchid tells only its log */
+    static void checkBridges(int all, int unusable, int withoutFingerprint) throws NoScanException {
+        if (all > 0 && unusable >= all) {
+            throw new NoScanException("none of the bridges can be used: plain, obfs4 and webtunnel lines work if they are"
+                    + " complete, others (snowflake, meek) do not");
+        }
+        if (unusable > 0) {
+            progress(unusable + " of " + all + " bridges cannot be used and are left out");
+        }
+        if (withoutFingerprint > 0) {
+            progress("warning: " + withoutFingerprint + " bridge line(s) have no fingerprint: whoever is on the way could"
+                    + " stand in for the bridge");
         }
     }
 

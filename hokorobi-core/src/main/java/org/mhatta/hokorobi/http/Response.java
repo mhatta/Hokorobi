@@ -13,6 +13,9 @@ import org.mhatta.hokorobi.Text;
 
 /** An answer to a GET. */
 public final class Response {
+    private static final Pattern META_CHARSET = Pattern.compile("(?i)<meta[^>]{1,200}charset=[\"']?([\\w.:-]{1,40})");
+    private static final Pattern HTML = Pattern.compile("(?i)^(?:\u00EF\u00BB\u00BF)?\\s{0,500}<(?:!doctype html|!--|(?:html|head|title|body|meta|link"
+            + "|script|style|iframe|h[1-6]|div|p|a|b|br|img|table|ul|center|font)[\\s>/])");
     private static final Pattern CHARSET = Pattern.compile("charset=[\"']?([A-Za-z0-9._:-]{1,40})");
 
     /** Whether the whole body was read. */
@@ -98,7 +101,12 @@ public final class Response {
 
     public boolean isHtml() {
         final String t = mediaType();
-        return t.equals("text/html") || t.equals("application/xhtml+xml");
+        // Without a type, browsers go by the look
+        return t.isEmpty() ? HTML.matcher(beginning()).find() : t.equals("text/html") || t.equals("application/xhtml+xml");
+    }
+
+    private String beginning() {
+        return new String(body, 0, Math.min(body.length, 1024), StandardCharsets.ISO_8859_1);
     }
 
     /** Whether the body is text, by its type, or by its look if it has none. */
@@ -118,14 +126,17 @@ public final class Response {
     public String text() {
         Charset cs = StandardCharsets.UTF_8;
         final String t = header("Content-Type");
-        if (t != null) {
-            final Matcher m = CHARSET.matcher(Text.lower(t));
-            if (m.find()) {
-                try {
-                    cs = Charset.forName(m.group(1));
-                } catch (IllegalArgumentException e) {
-                    // not one Java knows
-                }
+        Matcher m = CHARSET.matcher(t == null ? "" : Text.lower(t));
+        boolean named = m.find();
+        if (!named && isHtml()) {
+            m = META_CHARSET.matcher(beginning());
+            named = m.find();
+        }
+        if (named) {
+            try {
+                cs = Charset.forName(m.group(1));
+            } catch (IllegalArgumentException e) {
+                // not one Java knows
             }
         }
         return new String(body, cs);

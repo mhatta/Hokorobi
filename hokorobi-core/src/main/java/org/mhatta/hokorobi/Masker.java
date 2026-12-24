@@ -1,7 +1,6 @@
 package org.mhatta.hokorobi;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -16,11 +15,14 @@ import java.util.regex.Pattern;
  * listed as secret, and the values in the query of an address, which may be
  * session or reset codes.
  */
-final class Masker {
+public final class Masker {
     private static final Pattern QUERY = Pattern.compile("([?&][^=&#\\s]{1,200})=[^&#\\s]+");
+    private static final Pattern PARAMETER = Pattern.compile("(;[^=;/?#\\s]{1,200})=[^;/?#&\\s]+");
     private static final Pattern USER = Pattern.compile("(://)[^/@\\s]{1,300}@");
 
-    private record Entry(Pattern pattern, String name) {}
+    private static final List<String> CHARSETS = List.of("UTF-8", "ISO-8859-1", "Shift_JIS", "EUC-JP", "ISO-2022-JP", "EUC-KR", "GB18030", "Big5");
+
+    private record Entry(Pattern pattern, String name, int length) {}
 
     private final List<Entry> entries = new ArrayList<>();
     /* IPv6 addresses, which have many spellings */
@@ -32,27 +34,31 @@ final class Masker {
             if (Hosts.ipv6(secrets.get(i)) != null) {
                 addresses.put(Hosts.ipv6(secrets.get(i)), name);
             }
-            for (String v : variants(secrets.get(i))) {
-                entries.add(new Entry(Pattern.compile(Pattern.quote(v), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE),
-                        name));
-            }
+            entries.add(new Entry(pattern(secrets.get(i)), name, secrets.get(i).length()));
         }
         // The longest first: one entry may be a part of another
-        entries.sort((a, b) -> b.pattern().pattern().length() - a.pattern().pattern().length());
+        entries.sort((a, b) -> b.length() - a.length());
     }
 
-    /** The ways in which a string may come out of a server's answer. */
-    static Set<String> variants(String secret) {
+    /**
+     * Finds a string as it stands, and in the bytes of a server's answer, a
+     * char for each byte: in the encodings that are in use, and with any of
+     * the bytes percent-encoded.
+     */
+    public static Pattern pattern(String secret) {
         final Set<String> v = new LinkedHashSet<>();
-        v.add(secret);
-        v.add(new String(secret.getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1));
-        v.add(URLEncoder.encode(secret, StandardCharsets.UTF_8));
-        v.add(URLEncoder.encode(secret, StandardCharsets.UTF_8).replace("+", "%20"));
-        final String ip = Hosts.ipv6(secret);
-        if (ip != null) {
-            v.add(ip); // other spellings: see mask()
+        v.add(Pattern.quote(secret));
+        for (String name : CHARSETS) {
+            // A small Java runtime may lack some
+            if (Charset.isSupported(name) && Charset.forName(name).newEncoder().canEncode(secret)) {
+                final StringBuilder b = new StringBuilder();
+                for (byte x : secret.getBytes(Charset.forName(name))) {
+                    b.append(String.format("(?:\\x%02X|%%%02X%s)", x & 0xFF, x & 0xFF, x == ' ' ? "|\\+" : ""));
+                }
+                v.add(b.toString());
+            }
         }
-        return v;
+        return Pattern.compile(String.join("|", v), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     }
 
     String mask(String s) {
@@ -66,6 +72,7 @@ final class Masker {
         for (Entry e : entries) {
             t = e.pattern().matcher(t).replaceAll(Matcher.quoteReplacement(e.name()));
         }
-        return USER.matcher(QUERY.matcher(t).replaceAll("$1=*")).replaceAll("$1*@");
+        t = PARAMETER.matcher(QUERY.matcher(t).replaceAll("$1=*")).replaceAll("$1=*");
+        return USER.matcher(t).replaceAll("$1*@");
     }
 }

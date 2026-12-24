@@ -114,6 +114,28 @@ public class ArgumentsTest {
     }
 
     @Test
+    public void tooManyToListCountFromFailOnUp() throws Exception {
+        final Report r = new Report(ONION);
+        for (int i = 0; i < 60; i++) {
+            r.add(new Finding("web.x", Severity.LOW, "t" + i, "/", "", "a"));
+        }
+        assertEquals(0, Main.status(r, Arguments.parse(new String[] {"scan", ONION}, DIR)));
+        assertEquals(1, Main.status(r, Arguments.parse(new String[] {"scan", "--fail-on", "low", ONION}, DIR)));
+    }
+
+    @Test
+    public void saysWhenNoBridgeCanBeUsed() throws Exception {
+        Main.checkBridges(0, 0, 0);
+        Main.checkBridges(2, 1, 1);
+        try {
+            Main.checkBridges(2, 2, 0);
+            fail();
+        } catch (Main.NoScanException e) {
+            // as it should be
+        }
+    }
+
+    @Test
     public void helpAndVersionNeedNoAddress() throws Exception {
         assertEquals(Arguments.Command.HELP, Arguments.parse(new String[0], DIR).command);
         assertEquals(Arguments.Command.HELP, Arguments.parse(new String[] {"scan", "--help"}, DIR).command);
@@ -149,6 +171,10 @@ public class ArgumentsTest {
             Files.writeString(auth, "# from BridgeDB\nBridge obfs4 192.0.2.2:443 4A2F8C1E9B7D3A5F6E0C2B4D8A1F3E5C7B9D0A2E cert=x iat-mode=0\n"
                     + "192.0.2.1:443\n");
             assertEquals(2, Arguments.parse(new String[] {"scan", "--bridges-file", auth.toString(), ONION}, DIR).bridges.size());
+            Files.writeString(secrets, "\u5c71\u7530\n");
+            Arguments.parse(new String[] {"scan", "--secrets-file", secrets.toString(), ONION}, DIR);
+            Files.writeString(secrets, "\u5c71\n");
+            refused("scan", "--secrets-file", secrets.toString(), ONION);
             Files.writeString(secrets, "abc\n");
             refused("scan", "--secrets-file", secrets.toString(), ONION);
         } finally {

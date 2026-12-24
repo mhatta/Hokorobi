@@ -78,6 +78,35 @@ public class KnownTest {
     }
 
     @Test
+    public void whatIsNotListedMayBeNew() {
+        final Report before = new Report("x.onion");
+        final Report now = new Report("x.onion");
+        for (int i = 0; i < 60; i++) {
+            final Finding f = new Finding("web.ip-address", Severity.MEDIUM, "t", "/", "91." + i + ".7.9", "a");
+            now.add(f);
+            now.add(f);
+            if (i < 50) {
+                before.add(f);
+            }
+        }
+        final Known k = new Known(JsonReport.of(before), List.of());
+        assertTrue(k.isComplete(before));
+        assertNull(k.worstNew(now));
+        assertEquals(Severity.MEDIUM, k.worstNotListed(now));
+        assertFalse(TextReport.of(now, k).contains("Nothing new found."));
+        assertTrue(JsonReport.of(now, k).contains("\"complete\": false"));
+        assertTrue(now.notChecked().toString(), now.notChecked().contains("web.ip-address, medium: 10 more, too many to list"));
+        assertTrue(new Known(null, List.of(new Accepted("web.ip-address", null))).isComplete(now));
+        assertFalse(new Known(null, List.of(new Accepted("web.ip-address", "/*"))).isComplete(now));
+        // The same thing seen thousands of times is one
+        final Report same = new Report("x.onion");
+        for (int i = 0; i < 5000; i++) {
+            same.add(new Finding("web.ip-address", Severity.MEDIUM, "t", "/", "91.1.7.9", "a"));
+        }
+        assertTrue(new Known().isComplete(same));
+    }
+
+    @Test
     public void refusesWhatIsNoReport() {
         for (String s : List.of("", "{", "[]", "{}", "{\"format\": 2, \"findings\": []}", "{\"format\": 1}", "{\"format\": 1, \"findings\": [1]}",
                 "[".repeat(100_000), "{\"format\": 1, \"findings\": []} x", "\"\\u12", "{\"a\": 1.2.3}")) {

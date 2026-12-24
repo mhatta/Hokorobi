@@ -25,7 +25,7 @@ Hokorobi is written in Java and reaches the Tor network through
 - It does not compare sites with each other or keep what it finds.
 - Reports say where a key, a position or a name is shown, but do not repeat it.
   The strings of `--secrets-file` and the values in the query of a URL
-  (`?session=...`) are blanked in every line.
+  (`?session=...`, `;jsessionid=...`) are blanked in every line.
 - A report says what could not be checked, and the exit status tells a scan
   that is not complete from a clean one.
 
@@ -69,7 +69,8 @@ users of the machine may see it while Hokorobi runs.  `--address-file FILE`
 reads it from a file, and `--address-file -` from standard input.
 
 `--bridges-file FILE` connects to Tor through bridges, one a line as
-[bridges.torproject.org](https://bridges.torproject.org/) gives them.
+[bridges.torproject.org](https://bridges.torproject.org/) gives them.  Plain,
+obfs4 and WebTunnel bridges work; Snowflake and meek do not.
 
 ### From cron
 
@@ -97,7 +98,7 @@ web.image-metadata http://youraddress.onion/gallery/*
 | 0 | nothing new from `--fail-on` (medium) on |
 | 1 | something new was found |
 | 2 | no scan: the service could not be reached, there is no token, ... |
-| 3 | nothing new was found, but something that should have been checked could not be (0 with `--allow-incomplete`) |
+| 3 | nothing new was found, but something that should have been checked could not be, or there were too many findings of a kind to list them all (0 with `--allow-incomplete`) |
 
 What is left out because of a limit (`--max-pages`, `--max-files`, 512 KB of a
 page) is listed under "Not checked" and does not count as a failure.

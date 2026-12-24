@@ -175,7 +175,7 @@ final class Exif {
         if (from < 0 || from >= tiff.limit()) {
             return "";
         }
-        final byte[] b = new byte[Math.min(Math.min(count, 200), tiff.limit() - from)];
+        final byte[] b = new byte[Math.min(Math.min(count, 1000), tiff.limit() - from)];
         tiff.get(from, b);
         final String s = new String(b, StandardCharsets.UTF_8);
         final int nul = s.indexOf('\0');

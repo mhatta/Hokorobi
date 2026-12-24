@@ -35,6 +35,8 @@ public final class Scanner {
     private final Transport transport;
     private final Options options;
     private final Consumer<String> progress;
+    /* Port 80, if all that its root does is to send visitors to 443 */
+    private HttpClient forwarding;
 
     /** The time that the scan may take starts here. */
     public Scanner(Transport transport, Options options, Consumer<String> progress) {
@@ -57,8 +59,7 @@ public final class Scanner {
     }
 
     /**
-     * The target's web servers: port 80, unless all it does is to send
-     * visitors to 443, and port 443.  Empty if there is none.
+     * The target's web servers: ports 80 and 443.  Empty if there is none.
      *
      * @throws IOException if the target could not be reached
      */
@@ -78,9 +79,9 @@ public final class Scanner {
         }
         if (open) {
             final HttpClient http = web(80, false, null);
-            if (!secure || !sendsToHttps(http)) {
-                webs.add(http);
-            }
+            webs.add(http);
+            // It may still show a status page, or another site to another Host header
+            forwarding = secure && sendsToHttps(http) ? http : null;
         }
         if (secure) {
             webs.add(https);
@@ -138,10 +139,10 @@ public final class Scanner {
             if (!r.isRedirect()) {
                 return false;
             }
-            final URI to = r.url().resolve(r.header("Location"));
-            return "https".equalsIgnoreCase(to.getScheme()) && transport.host().equalsIgnoreCase(to.getHost())
+            final URI to = Links.location(r);
+            return to != null && "https".equalsIgnoreCase(to.getScheme()) && transport.host().equalsIgnoreCase(to.getHost())
                     && (to.getPort() == -1 || to.getPort() == 443);
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (IOException e) {
             return false; // the scan of port 80 will tell
         }
     }
@@ -197,7 +198,7 @@ public final class Scanner {
         LimitedTransport.TimeUp up = null;
         progress.accept("reading " + c.site().http().base());
         try {
-            new Crawler(c.site(), options, c.report()).crawl();
+            new Crawler(c.site(), options, c.report(), c.site().http() == forwarding).crawl();
         } catch (LimitedTransport.TimeUp e) {
             up = e;
         }

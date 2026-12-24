@@ -8,8 +8,8 @@ import java.util.Arrays;
 import org.jsoup.Jsoup;
 import org.mhatta.hokorobi.Context;
 import org.mhatta.hokorobi.Hosts;
+import org.mhatta.hokorobi.Links;
 import org.mhatta.hokorobi.Severity;
-import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.http.Response;
 
 /**
@@ -43,13 +43,8 @@ public final class OtherSites implements Check {
         final String advice = "Make the server's default site an empty one that answers every unknown name with an error"
                 + " (nginx: return 444 in a default_server), and do not host clearnet sites beside an onion service.";
         if (other.isRedirect()) {
-            final URI u;
-            try {
-                u = URI.create("http://" + UNKNOWN_HOST + "/").resolve(other.header("Location"));
-            } catch (IllegalArgumentException e) {
-                return;
-            }
-            if (c.site().isClearnet(u)) {
+            final URI u = Links.location(other);
+            if (u != null && !UNKNOWN_HOST.equalsIgnoreCase(Hosts.of(u)) && c.site().isClearnet(u)) {
                 c.find("web.other-site", Severity.HIGH, "An unknown Host header leads to a clearnet site", other.url(),
                         "redirects to " + Hosts.of(u), advice);
             }
@@ -62,7 +57,7 @@ public final class OtherSites implements Check {
             final String b = Jsoup.parse(other.text()).title();
             if (!a.equals(b)) {
                 c.find("web.other-site", Severity.MEDIUM, "An unknown Host header shows another site of this server",
-                        other.url(), "its title: " + Text.clean(b, 100), advice);
+                        other.url(), "its title: " + b, advice);
             }
         }
     }

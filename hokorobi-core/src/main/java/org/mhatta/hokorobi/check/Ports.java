@@ -80,7 +80,7 @@ public final class Ports implements Check {
     private static void open(Context c, int port, String where, String banner) {
         final Known k = KNOWN.get(port);
         // The first line; what follows may be binary
-        final String first = Text.clean(banner.lines().findFirst().orElse(""), 100);
+        final String first = banner.lines().findFirst().orElse("");
         if (k != null) {
             c.report().add(new Finding("port.open", k.severity(), "Visitors can reach " + k.name(), where, first, k.advice()));
         } else {

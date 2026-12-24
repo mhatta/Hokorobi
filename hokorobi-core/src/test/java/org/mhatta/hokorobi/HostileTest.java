@@ -15,7 +15,7 @@ import org.junit.Test;
 import org.mhatta.hokorobi.report.JsonReport;
 import org.mhatta.hokorobi.report.TextReport;
 
-/** The servers of the audit of 0.1.0: each made it say less than the truth, or not end. */
+/** The servers of the audits of 0.1.0 and 0.2.0: each made it say less than the truth, or not end. */
 public class HostileTest {
     private static final String KEY = "-----BEGIN RSA PRIVATE KEY-----";
 
@@ -167,6 +167,132 @@ public class HostileTest {
             assertTrue(r.notChecked().toString(), r.notChecked().toString().contains("longer than 1 minute"));
             // What was read is looked at all the same
             assertTrue(has(r, "web.private-key"));
+        }
+    }
+
+    @Test
+    public void followsLinksThatAreNotProperlyWritten() throws Exception {
+        for (String link : List.of("/\u65e5\u8a18", "/a|b", "/a b", "http://127.0.0.1:PORT/k#x")) {
+            for (String type : List.of("Content-Type: text/html\r\n", "")) {
+                try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+                    if (path.equals("/")) {
+                        HostileServer.send(c, "200 OK", type, ("<html><title>x</title><a href='" + link.replace("PORT", host.replaceAll(".*:", ""))
+                                + "'>.</a><img src='http://cdn.example.com/a|b.png'>").getBytes(StandardCharsets.UTF_8));
+                    } else if (path.matches("/(%E6%97%A5%E8%A8%98|a%7Cb|a%20b|k)")) {
+                        HostileServer.html(c, KEY);
+                    } else {
+                        HostileServer.missing(c);
+                    }
+                })) {
+                    final Report r = scan(s);
+                    assertTrue(link + type, has(r, "web.private-key"));
+                    assertTrue(link + type, has(r, "web.clearnet-resource"));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void saysWhichLinksItCannotFollow() throws Exception {
+        try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+            if (path.equals("/")) {
+                HostileServer.html(c, "<title>x</title><a href='http://[x/'>a</a><a href='http://www.127.0.0.1:81/'>b</a><a href=mailto:a@example.com>c</a>");
+            } else {
+                HostileServer.missing(c);
+            }
+        })) {
+            final String n = scan(s).notChecked().toString();
+            assertTrue(n, n.contains("1 link(s) that are no address"));
+            assertTrue(n, n.contains("other addresses of the service that pages link to: http://www.127.0.0.1:81"));
+        }
+    }
+
+    @Test
+    public void leavesAloneWhatMayChangeSomethingInEveryCheck() throws Exception {
+        try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+            if (path.equals("/")) {
+                HostileServer.html(c, "<title>x</title><a href=/removeitem/4>a</a><a href=/%64elete/5>b</a><a href='/x?deleteid=3'>c</a><a href=/ok/1>d</a>");
+            } else {
+                HostileServer.missing(c);
+            }
+        })) {
+            final String n = scan(s).notChecked().toString();
+            assertTrue(n, n.contains("3 link(s) that may change something: /removeitem/4 | /%64elete/5 | /x?deleteid=*"));
+            assertTrue(s.paths.contains("/ok/"));
+            assertFalse(s.paths.toString(), s.paths.stream().anyMatch(p -> p.contains("remove") || p.contains("elete")));
+        }
+    }
+
+    @Test
+    public void halfASecretIsNotShownEither() throws Exception {
+        for (int i = 20; i < 340; i++) {
+            final String x = "t".repeat(i);
+            final Report r = new Report("x", List.of("185.220.101.7"));
+            r.add(new Finding("web.x", Severity.LOW, x + "185.220.101.7", x + "185.220.101.7", x + "185.220.101.7", ""));
+            r.failed(x + "185.220.101.7");
+            assertFalse(JsonReport.of(r).contains("185."));
+        }
+        for (int i = 30; i < 110; i += 1) {
+            final String x = "t".repeat(i);
+            try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+                if (path.equals("/")) {
+                    HostileServer.html(c, "<title>" + (host.contains("invalid") ? x + "185.220.101.7" : "") + "</title><a href='/delete/" + x
+                            + "185.220.101.7'>x</a><a href='/p;jsessionid=SECRETSESSION'>y</a>");
+                } else {
+                    HostileServer.html(c, "Traceback (most recent call last)");
+                }
+            })) {
+                final String t = JsonReport.of(scan(s, "185.220.101.7"));
+                assertFalse(t, t.contains("185."));
+                assertFalse(t, t.contains("SECRETSESSION"));
+                assertTrue(t, t.contains("/p;jsessionid=*"));
+            }
+        }
+    }
+
+    @Test
+    public void findsWhatIsSecretInAnyEncoding() throws Exception {
+        final String name = "\u5c71\u7530\u82b1\u5b50";
+        for (String cs : List.of("UTF-8", "Shift_JIS", "EUC-JP", "ISO-2022-JP", "UTF-16")) {
+            for (String type : List.of("text/html", "text/html; charset=" + cs)) {
+                if (cs.equals("UTF-16") && type.equals("text/html")) {
+                    continue; // nothing tells
+                }
+                encoded(name, type, ("<html><title>x</title>" + name).getBytes(cs));
+            }
+        }
+        encoded(name, "text/html", "<title>x</title>&#23665;&#x7530;&#33457;&#23376;".getBytes(StandardCharsets.US_ASCII));
+        encoded(name, "text/html", "<title>x</title><a href='/?n=%E5%B1%B1%e7%94%b0%E8%8A%B1%E5%AD%90'>x</a>".getBytes(StandardCharsets.US_ASCII));
+        encoded(name, "text/html", "<title>x</title><a href='/?n=%8ER%93c%89%D4%8Eq'>x</a>".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static void encoded(String name, String type, byte[] page) throws IOException {
+        try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+            if (path.equals("/")) {
+                HostileServer.send(c, "200 OK", "Content-Type: " + type + "\r\n", page);
+            } else {
+                HostileServer.missing(c);
+            }
+        })) {
+            assertTrue(type + " " + Text.latin1(page), has(scan(s, name), "own-secret"));
+        }
+    }
+
+    @Test
+    public void aFileOfThousandsOfPartsDoesNoHarm() throws Exception {
+        final ByteArrayOutputStream b = new ByteArrayOutputStream();
+        for (int i = 0; i < 26_000; i++) {
+            b.writeBytes(gzip(""));
+        }
+        try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+            if (path.equals("/")) {
+                HostileServer.send(c, "200 OK", "Content-Type: text/html\r\nContent-Encoding: gzip\r\n", b.toByteArray());
+            } else {
+                HostileServer.missing(c);
+            }
+        })) {
+            // Unpacked where the stack is large enough, reported where it is not
+            assertFalse(has(scan(s), "web.private-key"));
         }
     }
 

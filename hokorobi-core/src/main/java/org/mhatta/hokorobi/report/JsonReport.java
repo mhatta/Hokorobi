@@ -23,7 +23,7 @@ public final class JsonReport {
         final StringBuilder b = new StringBuilder();
         b.append("{\n  \"format\": ").append(FORMAT);
         b.append(",\n  \"target\": ").append(quote(r.target()));
-        b.append(",\n  \"complete\": ").append(r.isComplete());
+        b.append(",\n  \"complete\": ").append(known.isComplete(r));
         b.append(",\n  \"counts\": {").append(r.counts().entrySet().stream()
                 .map(e -> quote(e.getKey()) + ": " + e.getValue()).collect(Collectors.joining(", "))).append("}");
         b.append(",\n  \"findings\": [");

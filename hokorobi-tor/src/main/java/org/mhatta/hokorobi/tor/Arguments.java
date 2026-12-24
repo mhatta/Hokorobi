@@ -73,7 +73,8 @@ final class Arguments {
               --verbose                show Tor's log
 
             Exit status: 0 nothing new found from --fail-on on; 1 something found; 2 no scan;
-            3 nothing found, but something that should have been checked could not be.
+            3 nothing found, but something that should have been checked could not be, or
+            there were too many findings of a kind to list them all.
             """;
 
     static final class UsageException extends Exception {
@@ -381,9 +382,9 @@ final class Arguments {
             if (t.isEmpty()) {
                 continue;
             }
-            // Two letters are found on any page
-            if (t.length() < 4) {
-                throw new UsageException("an entry of the secrets file is shorter than 4 characters");
+            // Two letters are found on any page; two kanji are not
+            if (t.getBytes(StandardCharsets.UTF_8).length < (t.length() < 4 ? 6 : 4)) {
+                throw new UsageException("an entry of the secrets file is shorter than 4 characters (2 kanji)");
             }
             l.add(t);
         }

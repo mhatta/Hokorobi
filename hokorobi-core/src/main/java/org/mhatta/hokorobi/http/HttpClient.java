@@ -162,10 +162,11 @@ public final class HttpClient {
             if (copy(in, out, Long.MAX_VALUE, max, false) == Response.Cut.AT_LIMIT) {
                 c = Response.Cut.AT_LIMIT;
             }
-        } catch (IOException e) {
+        } catch (IOException | StackOverflowError e) {
+            // GZIPInputStream calls itself for each part of a file made of thousands.
             // Of a body that was cut, the beginning is still good
             if (out.size() == 0 || cut == Response.Cut.NO) {
-                return new Response(head.url(), head.status(), head.headers(), body, cut, Text.clean(encoding, 40));
+                return new Response(head.url(), head.status(), head.headers(), body, cut, encoding);
             }
         }
         return new Response(head.url(), head.status(), head.headers(), out.toByteArray(), c, null);

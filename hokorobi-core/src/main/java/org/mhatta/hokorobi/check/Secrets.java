@@ -1,7 +1,6 @@
 package org.mhatta.hokorobi.check;
 
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
@@ -11,7 +10,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.mhatta.hokorobi.Context;
+import org.jsoup.parser.Parser;
 import org.mhatta.hokorobi.Hosts;
+import org.mhatta.hokorobi.Masker;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.http.Response;
@@ -47,20 +48,25 @@ public final class Secrets implements Check {
                 headers.append(h.getKey()).append(": ").append(h.getValue()).append('\n');
             }
             own(c, headers.toString(), r.url().toString(), "in the headers");
-            own(c, body, r.url().toString(), "in the content");
+            own(c, r.isText() ? body + "\n" + readable(r) : body, r.url().toString(), "in the content");
         }
     }
 
+    /* As a reader sees it: in the page's own encoding, and with &#23665; for what it stands for */
+    private static String readable(Response r) {
+        final String t = r.text();
+        return t.contains("&") ? Parser.unescapeEntities(t, false) : t;
+    }
+
     /** Looks for the operator's own strings; the report names them by their line. */
-    static void own(Context c, String latin1, String where, String place) {
+    static void own(Context c, String content, String where, String place) {
         final List<String> secrets = c.options().secrets();
         if (secrets.isEmpty()) {
             return;
         }
-        final String text = Text.lower(latin1);
         for (int i = 0; i < secrets.size(); i++) {
-            final String s = Text.lower(new String(secrets.get(i).getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1));
-            if (text.contains(s) || hasAddress(latin1, Hosts.ipv6(secrets.get(i)))) {
+            if (Masker.pattern(secrets.get(i)).matcher(content).find()
+                    || hasAddress(content, Hosts.ipv6(secrets.get(i)))) {
                 c.report().add(new org.mhatta.hokorobi.Finding("own-secret", Severity.HIGH,
                         "Something you listed as secret is shown", where, "entry " + (i + 1) + " of your list, " + place,
                         "Find what writes it there and remove it."));

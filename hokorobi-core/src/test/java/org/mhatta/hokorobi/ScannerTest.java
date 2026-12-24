@@ -148,11 +148,12 @@ public class ScannerTest {
     @Test
     public void leavesAloneOnlyWhatMayChangeSomething() {
         for (String p : List.of("/logout", "/user/log-out.php", "/delete-post/3", "/post/3/delete", "/deleteUser", "/user-delete",
-                "/userDelete", "/x?action=delete", "/x?logout", "/wp-login.php?action=logout", "/reset", "/a?reset=1", "/x?do=removeItem&id=1")) {
+                "/userDelete", "/x?action=delete", "/x?logout", "/wp-login.php?action=logout", "/reset", "/a?reset=1", "/x?do=removeItem&id=1",
+                "/deletepost?id=3", "/x?deleteid=3", "/removeitem/4", "/x?action=deleteuser", "/%64elete/5", "/logoutnow", "/removed-posts")) {
             assertTrue(p, Crawler.mayChangeSomething(p));
         }
-        for (String p : List.of("/", "/css/reset.css", "/password-reset-help", "/removed-posts", "/img/delete.png", "/undelete", "/presets/",
-                "/about?topic=deleted", "/js/logout-button.js")) {
+        for (String p : List.of("/", "/css/reset.css", "/password-reset-help", "/img/delete.png", "/undelete", "/presets/",
+                "/js/logout-button.js", "/%", "/%zz/x")) {
             assertFalse(p, Crawler.mayChangeSomething(p));
         }
     }
@@ -164,7 +165,14 @@ public class ScannerTest {
             http.html("/", "<title>x</title>");
             assertEquals("[http, https]", webs(s));
             http.raw("/", "HTTP/1.1 301 Moved\r\nLocation: https://" + HOST + "/\r\nContent-Length: 0\r\n\r\n");
-            assertEquals("[https]", webs(s));
+            assertEquals("[http, https]", webs(s));
+            // Port 80 is known to send visitors on, and may show more than that
+            http.html("/server-status", "Apache Server Status for x");
+            https.raw("/", "SSH-2.0");
+            final Report r = new Report("x");
+            s.scan(s.findWebs(r).subList(0, 1), r);
+            assertEquals(Set.of("web.mod-status"), ids(r));
+            assertTrue(r.notChecked().toString(), r.isComplete());
             for (String to : List.of("https://example.com/", "/index.html", "https://www." + HOST + "/")) {
                 http.raw("/", "HTTP/1.1 301 Moved\r\nLocation: " + to + "\r\nContent-Length: 0\r\n\r\n");
                 assertEquals(to, "[http, https]", webs(s));

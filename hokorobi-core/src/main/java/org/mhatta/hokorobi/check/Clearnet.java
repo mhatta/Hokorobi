@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 import org.mhatta.hokorobi.Context;
 import org.mhatta.hokorobi.Hosts;
 import org.mhatta.hokorobi.Link;
+import org.mhatta.hokorobi.Links;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Site;
 import org.mhatta.hokorobi.http.Response;
@@ -29,15 +30,11 @@ public final class Clearnet implements Check {
         }
         for (Response r : site.responses()) {
             if (r.isRedirect()) {
-                try {
-                    final java.net.URI to = r.url().resolve(r.header("Location"));
-                    if (site.isClearnet(to)) {
-                        c.find("web.clearnet-redirect", Severity.MEDIUM, "The site redirects to the clearnet", r.url(),
-                                Hosts.of(to), "Unless this is meant, give the application the onion address as its base"
-                                        + " URL.  A redirect to a clearnet name is how many sites give their server away.");
-                    }
-                } catch (IllegalArgumentException e) {
-                    // not an address
+                final java.net.URI to = Links.location(r);
+                if (to != null && site.isClearnet(to)) {
+                    c.find("web.clearnet-redirect", Severity.MEDIUM, "The site redirects to the clearnet", r.url(),
+                            Hosts.of(to), "Unless this is meant, give the application the onion address as its base"
+                                    + " URL.  A redirect to a clearnet name is how many sites give their server away.");
                 }
             }
             for (String cookie : r.headers("Set-Cookie")) {

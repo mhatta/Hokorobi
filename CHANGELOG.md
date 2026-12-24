@@ -8,9 +8,9 @@ before.
 Changes to mind when you upgrade:
 
 - **New exit status 3**: nothing was found, but something that should have been
-  checked could not be.  0.1.0 answered 0.  `--allow-incomplete` brings that
+  checked could not be, or there were too many findings to list.  0.1.0 answered 0.  `--allow-incomplete` brings that
   back.
-- Port 443 is scanned besides port 80, so a scan may find more and take longer.
+- Port 443 is scanned besides port 80, even if port 80 only redirects there, so a scan may find more and take longer.
 - `--max-images` is now `--max-files` and counts PDF files as well.  The old
   name still works.
 
@@ -20,10 +20,17 @@ Repaired:
   read, and nothing said so.  gzip and deflate are now unpacked, and anything
   else is reported.
 - Pages of more than 512 KB, links that were left alone, and links that are too
-  long were left out without a word.  They are now under "Not checked".  Fewer
-  links are left alone: `/css/reset.css` is read.
+  long were left out without a word.  They are now under "Not checked", and
+  `/css/reset.css` is read.
+- Links that browsers understand and Java does not were passed over: those with
+  Japanese or other letters written as they are, or with characters such as
+  `|`.  So were the links of pages without a Content-Type.
+- The strings of `--secrets-file` are found in pages in Shift_JIS, EUC-JP and
+  other encodings, as HTML entities, and percent-encoded in links.  An entry may
+  be as short as two kanji.
 - Strings of `--secrets-file` appeared in the report when another check found
-  them, and so did values in URLs (`?session=...`).  They are blanked.
+  them, and so did values in URLs (`?session=...`, `;jsessionid=...`).  They are
+  blanked.
 - A server that sent its TLS handshake very slowly could hold a scan for ever.
   Each answer now has a limit as a whole, and so has the scan (`--max-minutes`,
   60).

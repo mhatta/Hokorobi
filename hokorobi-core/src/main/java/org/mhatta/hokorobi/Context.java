@@ -25,6 +25,11 @@ public record Context(Transport transport, Site site, Options options, Report re
         return site.read(path, Crawler.MAX_TEXT, false, report);
     }
 
+    /** Whether a path is better left alone: asking for it might change the site. */
+    public static boolean mayChangeSomething(String path) {
+        return Crawler.mayChangeSomething(path);
+    }
+
     public void find(String id, Severity severity, String title, URI where, String evidence, String advice) {
         report.add(new Finding(id, severity, title, where.toString(), evidence, advice));
     }

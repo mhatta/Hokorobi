@@ -20,7 +20,7 @@ final class Xmp {
     /* As an attribute or as an element, and not empty */
     private static Pattern field(String names) {
         return Pattern.compile("\\b(?:" + names + ")(?:=[\"'](?=[^\"'])|>\\s{0,20}(?:<rdf:(?:Seq|Bag|Alt)[^>]{0,200}>\\s{0,20}<rdf:li[^>]{0,200}>\\s{0,20})?(?=[^<\\s]))"
-                + "([^\"'<]{1,200})");
+                + "([^\"'<]{1,1000})");
     }
 
     private static final List<Field> FIELDS = List.of(

@@ -3,6 +3,8 @@ package org.mhatta.hokorobi;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -35,8 +37,12 @@ final class Crawler {
      * scan has no session, which stops most of them; these are left alone.
      */
     private static final String VERBS = "log-?_?out|log-?_?off|sign-?_?out|delete|remove|destroy|unsubscribe|purge|shutdown";
-    /* A part of a path or query: "delete", "delete-post", "deleteUser"; "user-delete", "userDelete"; not "removed" */
-    private static final Pattern MAY_CHANGE_SOMETHING = Pattern.compile("(?i:" + VERBS + "|reset)(?:[-_.A-Z0-9].*)?"
+    /*
+     * A part of a path or query that begins or ends with one: "deletepost",
+     * "user-delete", "userDelete".  Better one page too few, which the report
+     * tells, than a changed site.
+     */
+    private static final Pattern MAY_CHANGE_SOMETHING = Pattern.compile("(?i:" + VERBS + ").*|(?i:reset)(?:[-_.A-Z0-9].*)?"
             + "|.*(?:[-_.](?i:" + VERBS + ")|[a-z](?:Log[Oo]ut|Sign[Oo]ut|Delete|Remove|Destroy|Unsubscribe|Purge|Shutdown))(?:\\.\\w{1,5})?",
             Pattern.DOTALL);
     private static final Pattern STATIC_FILE = Pattern.compile("(?i).*\\.(?:css|m?js|map|jpe?g|png|gif|svg|webp|ico|pdf|woff2?|ttf)");
@@ -48,8 +54,11 @@ final class Crawler {
     private final Site site;
     private final Options options;
     private final Report report;
+    private final boolean forwards;
 
-    Crawler(Site site, Options options, Report report) {
+    /** @param forwards whether the site is known to send visitors to another one that is scanned as well */
+    Crawler(Site site, Options options, Report report, boolean forwards) {
+        this.forwards = forwards;
         this.site = site;
         this.options = options;
         this.report = report;
@@ -63,6 +72,7 @@ final class Crawler {
         final Deque<String> files = new ArrayDeque<>();
         final Set<String> seen = new HashSet<>();
         final Set<String> avoided = new LinkedHashSet<>();
+        final Set<String> elsewhere = new LinkedHashSet<>();
         pages.add("/");
         seen.add("/");
         int read = 0;
@@ -74,10 +84,10 @@ final class Crawler {
             if (r == null) {
                 continue;
             }
-            if (read == 1 && r.isRedirect()) {
+            if (read == 1 && r.isRedirect() && !forwards) {
                 noteMove(r);
             }
-            final Links links = linksOf(r);
+            final Found links = linksOf(r);
             boolean all = !links.full;
             for (Link l : links.list) {
                 if (!site.add(l)) {
@@ -85,6 +95,9 @@ final class Crawler {
                     break;
                 }
                 final String next = pathIfOwn(l.to());
+                if (next == null && isElsewhere(l.to())) {
+                    elsewhere.add(l.to().getScheme() + "://" + l.to().getRawAuthority());
+                }
                 if (next == null || !seen.add(next)) {
                     continue;
                 }
@@ -97,6 +110,9 @@ final class Crawler {
             }
             if (links.tooLong > 0) {
                 report.notChecked(r.url() + ": " + links.tooLong + " link(s) longer than " + MAX_URL + " characters");
+            }
+            if (links.unclear > 0) {
+                report.notChecked(r.url() + ": " + links.unclear + " link(s) that are no address");
             }
             if (!all) {
                 report.notChecked(r.url() + ": more links than Hokorobi follows up");
@@ -119,14 +135,38 @@ final class Crawler {
                     + (limit != null ? limit : "the limit is " + options.maxFiles()));
         }
         if (!avoided.isEmpty()) {
-            report.notChecked(avoided.size() + " link(s) that may change something: "
-                    + avoided.stream().limit(MAX_EXAMPLES).map(a -> Text.clean(a, 50)).collect(Collectors.joining(", "))
-                    + (avoided.size() > MAX_EXAMPLES ? ", ..." : ""));
+            report.notChecked(avoided.size() + " link(s) that may change something: " + examples(avoided));
         }
+        if (!elsewhere.isEmpty()) {
+            report.notChecked("other addresses of the service that pages link to: " + examples(elsewhere));
+        }
+    }
+
+    private String examples(Set<String> all) {
+        return all.stream().limit(MAX_EXAMPLES).map(a -> report.fit(a, 80)).collect(Collectors.joining(" | "))
+                + (all.size() > MAX_EXAMPLES ? " | ..." : "");
+    }
+
+    /* Another name or port of the target.  Ports 80 and 443 of the same name are looked for anyway. */
+    private boolean isElsewhere(URI u) {
+        final String scheme = Text.lower(u.getScheme());
+        return scheme.startsWith("http") && site.isOwnHost(Hosts.of(u))
+                && !(Hosts.of(u).equalsIgnoreCase(Hosts.of(site.http().base())) && (u.getPort() == -1 || u.getPort() == defaultPort(scheme)));
+    }
+
+    private static int defaultPort(String scheme) {
+        return scheme.equals("https") ? 443 : 80;
     }
 
     static boolean mayChangeSomething(String pathAndQuery) {
         final String[] s = pathAndQuery.split("\\?", 2);
+        for (int i = 0; i < s.length; i++) {
+            try {
+                s[i] = URLDecoder.decode(s[i], StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException e) {
+                // as it stands, then
+            }
+        }
         for (String part : s[0].split("/")) {
             if (MAY_CHANGE_SOMETHING.matcher(part).matches() && !STATIC_FILE.matcher(part).matches()) {
                 return true;
@@ -152,8 +192,10 @@ final class Crawler {
 
     /* To another of the target's own addresses: the crawl does not follow, and the report must not look complete */
     private void noteMove(Response r) {
-        final URI to = resolve(r.url(), r.header("Location"));
-        if (to != null && site.isOwnHost(Hosts.of(to)) && pathIfOwn(to) == null) {
+        final URI to = Links.location(r);
+        if (to == null) {
+            report.failed("the site itself: it redirects to what is no address");
+        } else if (site.isOwnHost(Hosts.of(to)) && pathIfOwn(to) == null) {
             report.failed("the site itself: it redirects to " + to + "; scan that address");
         }
     }
@@ -161,24 +203,27 @@ final class Crawler {
     /* The path and query of an address of this very site, or null */
     private String pathIfOwn(URI u) {
         final URI base = site.http().base();
-        if (!base.getScheme().equalsIgnoreCase(u.getScheme()) || !base.getAuthority().equalsIgnoreCase(u.getAuthority())) {
+        if (!base.getScheme().equalsIgnoreCase(u.getScheme()) || !withoutDefaultPort(base).equals(withoutDefaultPort(u))) {
             return null;
         }
         final String p = u.getRawPath() == null || u.getRawPath().isEmpty() ? "/" : u.getRawPath();
         final String all = u.getRawQuery() == null ? p : p + "?" + u.getRawQuery();
-        return isAscii(all) ? all : null;
+        return all;
     }
 
-    private static boolean isAscii(String s) {
-        return s.chars().allMatch(c -> c > ' ' && c < 0x7F);
+    private static String withoutDefaultPort(URI u) {
+        final String a = Text.lower(u.getRawAuthority() == null ? "" : u.getRawAuthority());
+        final String end = ":" + defaultPort(Text.lower(u.getScheme()));
+        return a.endsWith(end) ? a.substring(0, a.length() - end.length()) : a;
     }
 
     /** The links of one page: a page can hold more than the memory should. */
-    static final class Links {
+    static final class Found {
         final List<Link> list = new ArrayList<>();
         private int chars;
         boolean full;
         int tooLong;
+        int unclear;
 
         void add(Link l) {
             chars += l.to().toString().length();
@@ -190,18 +235,22 @@ final class Crawler {
         }
     }
 
-    static Links linksOf(Response r) {
-        final Links out = new Links();
+    static Found linksOf(Response r) {
+        final Found out = new Found();
         if (r.isRedirect()) {
-            add(out, r.url(), r.url(), r.header("Location"), false);
+            add(out, r.url(), r.url(), Links.header(r.header("Location")), false);
         }
         if (r.isHtml()) {
             final Document d = Jsoup.parse(r.text());
             URI base = r.url();
             final Element b = d.selectFirst("base[href]");
             if (b != null) {
-                final URI u = resolve(r.url(), b.attr("href"));
-                base = u != null ? u : base;
+                try {
+                    final URI u = Links.resolve(r.url(), b.attr("href"));
+                    base = u != null && Hosts.of(u) != null ? u : base;
+                } catch (URISyntaxException e) {
+                    out.unclear++;
+                }
             }
             for (Element e : d.select("a[href], area[href]")) {
                 add(out, r.url(), base, e.attr("href"), false);
@@ -240,40 +289,36 @@ final class Crawler {
         return out;
     }
 
-    private static void css(Links out, URI from, URI base, String css) {
+    private static void css(Found out, URI from, URI base, String css) {
         final Matcher m = CSS_URL.matcher(css);
         while (m.find()) {
             add(out, from, base, m.group(1) != null ? m.group(1) : m.group(2), true);
         }
     }
 
-    private static void add(Links out, URI from, URI base, String ref, boolean loaded) {
+    private static void add(Found out, URI from, URI base, String ref, boolean loaded) {
         if (ref != null && ref.length() > MAX_URL) {
             // An image written into the page itself is no link
             out.tooLong += ref.strip().regionMatches(true, 0, "data:", 0, 5) ? 0 : 1;
             return;
         }
-        final URI u = out.full ? null : resolve(base, ref);
-        if (u != null && Hosts.of(u) != null) {
-            out.add(new Link(from, u, loaded));
-        }
-    }
-
-    static URI resolve(URI base, String ref) {
-        final String s = ref.strip();
-        if (s.isEmpty() || s.length() > MAX_URL) {
-            return null;
+        if (out.full || ref == null) {
+            return;
         }
         try {
-            final URI u = base.resolve(new URI(s.replace(" ", "%20"))).normalize();
-            // normalize() leaves "/../x" as it is, which browsers do not
-            final String p = u.getRawPath();
-            if (p != null && p.startsWith("/..") || u.toString().length() > MAX_URL) {
-                return null;
+            final URI u = Links.resolve(base, ref);
+            if (u == null) {
+                return;
             }
-            return u;
-        } catch (URISyntaxException | IllegalArgumentException e) {
-            return null;
+            if (u.toString().length() > MAX_URL) {
+                out.tooLong++;
+            } else if (Hosts.of(u) != null) {
+                out.add(new Link(from, u, loaded));
+            } else if (u.getScheme() == null || Text.lower(u.getScheme()).startsWith("http")) {
+                out.unclear++;
+            }
+        } catch (URISyntaxException e) {
+            out.unclear++;
         }
     }
 }

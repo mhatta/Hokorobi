@@ -13,7 +13,7 @@ import org.mhatta.hokorobi.http.Response;
  * clients, and to Apache every visitor of an onion service is local.
  */
 public final class ServerStatus implements Check {
-    private static final Pattern VERSION = Pattern.compile("Server Version: ([^<\\n]{1,200})");
+    private static final Pattern VERSION = Pattern.compile("Server Version: ([^<\\n]{1,1000})");
     private static final Pattern NGINX = Pattern.compile("^Active connections: \\d+");
 
     private static final String APACHE_ADVICE = "Turn the module off (a2dismod status info).  \"Require local\" does not"

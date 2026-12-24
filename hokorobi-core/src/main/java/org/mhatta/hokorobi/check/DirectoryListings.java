@@ -38,6 +38,7 @@ public final class DirectoryListings implements Check {
             }
         }
         directories.removeAll(asked);
+        directories.removeIf(Context::mayChangeSomething);
         directories.stream().limit(MAX_DIRECTORIES).forEach(c::probe);
         if (directories.size() > MAX_DIRECTORIES) {
             c.report().notChecked((directories.size() - MAX_DIRECTORIES) + " more directories for listings");

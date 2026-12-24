@@ -1,6 +1,7 @@
 package org.mhatta.hokorobi;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -130,6 +131,20 @@ public final class Known {
             return earlier.containsKey(key) ? Status.KNOWN : Status.NEW;
         }
         return open.contains(key) || places.contains(key + "\n" + place) ? Status.KNOWN : Status.NEW;
+    }
+
+    /**
+     * The severity of the worst findings that the report only counts, or null.
+     * Any of them may be new.  Those of a kind that is accepted do not matter.
+     */
+    public Severity worstNotListed(Report r) {
+        return r.notListed().stream().filter(k -> accepted.stream().noneMatch(a -> a.matches(k.id(), null)))
+                .map(Report.Kind::severity).max(Comparator.naturalOrder()).orElse(null);
+    }
+
+    /** Whether the report has all that should be in it. */
+    public boolean isComplete(Report r) {
+        return r.isComplete() && worstNotListed(r) == null;
     }
 
     /** What the earlier report had and this one does not. */

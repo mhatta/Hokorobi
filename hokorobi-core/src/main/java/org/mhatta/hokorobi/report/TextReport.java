@@ -33,14 +33,14 @@ public final class TextReport {
         }
         final boolean compared = known.target() != null;
         if (items.isEmpty()) {
-            b.append("\nNothing found").append(r.isComplete() ? ".\n" : " in what could be checked: this scan is not complete, see below.\n");
+            b.append("\nNothing found").append(known.isComplete(r) ? ".\n" : " in what could be checked: this scan is not complete, see below.\n");
         } else if (items.stream().noneMatch(i -> i.status() == Known.Status.NEW)) {
-            b.append("\nNothing new found").append(r.isComplete() ? ".\n" : " in what could be checked: this scan is not complete, see below.\n");
+            b.append("\nNothing new found").append(known.isComplete(r) ? ".\n" : " in what could be checked: this scan is not complete, see below.\n");
         }
         brief(b, "Found before, and still there:", items, Known.Status.KNOWN);
         brief(b, "Accepted:", items, Known.Status.ACCEPTED);
         if (compared) {
-            list(b, r.isComplete() ? "No longer found:" : "Not found this time (the scan is not complete):", known.gone(r));
+            list(b, known.isComplete(r) ? "No longer found:" : "Not found this time (the scan is not complete):", known.gone(r));
         }
         list(b, "Not checked:", r.notChecked());
         b.append("\nThis looks for known mistakes only.  It cannot show that a service is anonymous.\n");

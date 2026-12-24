@@ -3,6 +3,7 @@ package org.mhatta.hokorobi;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,9 +24,10 @@ public final class Report {
     private final Masker masker;
     private final Map<String, List<Finding>> findings = new LinkedHashMap<>();
     private final Map<String, Integer> more = new LinkedHashMap<>();
-    private final Map<String, Integer> kinds = new LinkedHashMap<>();
-    private final Map<String, Integer> lookedAt = new LinkedHashMap<>();
-    private final Map<String, Integer> dropped = new LinkedHashMap<>();
+    private final Set<Finding> seen = new HashSet<>();
+    private final Map<Kind, Integer> kinds = new LinkedHashMap<>();
+    private final Map<Kind, Integer> lookedAt = new LinkedHashMap<>();
+    private final Map<Kind, Integer> dropped = new LinkedHashMap<>();
     private final Set<String> failed = new LinkedHashSet<>();
     private final Set<String> notes = new LinkedHashSet<>();
     private final Map<String, Integer> counts = new LinkedHashMap<>();
@@ -48,10 +50,15 @@ public final class Report {
 
     /** Adds a finding, unless the same thing was seen in the same place or in enough places already. */
     public void add(Finding finding) {
+        // One address many times on a page is one finding, not many
+        if (!seen.add(finding)) {
+            return;
+        }
         // By severity too: many small ones must not push out a great one
-        final String kind = finding.id() + ", " + Text.lower(finding.severity().name());
+        final Kind kind = new Kind(finding.id(), finding.severity());
         if (lookedAt.merge(kind, 1, Integer::sum) > MAX_LOOKED_AT) {
             dropped.merge(kind, 1, Integer::sum);
+            seen.remove(finding);
             return;
         }
         final Finding f = finding.fitForReport(masker);
@@ -116,8 +123,21 @@ public final class Report {
     public List<String> notChecked() {
         final List<String> l = new ArrayList<>(failed);
         l.addAll(notes);
-        dropped.forEach((id, n) -> l.add(id + ": " + n + " more, too many to list"));
+        dropped.forEach((k, n) -> l.add(k.id() + ", " + Text.lower(k.severity().name()) + ": " + n + " more, too many to list"));
         return l;
+    }
+
+    /** Findings of one name and severity. */
+    public record Kind(String id, Severity severity) {}
+
+    /** Kinds of which there were too many to list them all. */
+    public Set<Kind> notListed() {
+        return Collections.unmodifiableSet(dropped.keySet());
+    }
+
+    /** A text fit for the report, without what is secret, and cut only then. */
+    String fit(String s, int max) {
+        return Text.clean(masker.mask(s), max);
     }
 
     public Map<String, Integer> counts() {
