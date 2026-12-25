@@ -133,6 +133,15 @@ final class Machine {
         return a != null && a.isDirectory();
     }
 
+    /** The number of the user who owns a file, or -1. */
+    int owner(String path) {
+        try {
+            return (Integer) Files.getAttribute(real(path), "unix:uid", LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | UnsupportedOperationException | IllegalArgumentException e) {
+            return -1;
+        }
+    }
+
     /* Files that include each other multiply */
     private boolean isTooMuch() {
         if (++files > MAX_FILES) {
@@ -241,5 +250,4 @@ final class Machine {
     boolean exists(String path) {
         return attributes(path) != null;
     }
-
 }

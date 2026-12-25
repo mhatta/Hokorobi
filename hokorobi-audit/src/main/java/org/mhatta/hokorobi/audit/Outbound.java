@@ -1,9 +1,7 @@
 package org.mhatta.hokorobi.audit;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -14,33 +12,25 @@ import org.mhatta.hokorobi.Text;
 
 /** Ways out of the machine past Tor: open connections, mail, and whether a firewall is in the way. */
 final class Outbound {
-    private static final Set<String> TOR_USERS = Set.of("debian-tor", "tor", "_tor", "toranon");
     private static final Set<String> WEB_USERS = Set.of("www-data", "apache", "nginx", "http", "httpd", "wwwrun", "www", "php-fpm", "haproxy", "grafana");
     /* A chain at the hook "output" that drops something: all that no rule lets through, or for a user.
        Packets that belong to nothing are dropped everywhere, which keeps no one in */
     private static final Pattern NFT = Pattern.compile("(?s)hook\\s+output\\b[^}]*?\\b(drop|reject)\\b");
     private static final Pattern NFT_SET = Pattern.compile("\\{(?![^{}\n]*\\bhook\\b)[^{}\n]*}");
-    private static final Pattern INVALID = Pattern.compile("(?mi)^.*\\binvalid\\b.*\\bdrop\\b.*$");
+    /* Nor does a rule against one address */
+    private static final Pattern OF_NO_USE = Pattern.compile("(?mi)^.*\\b(invalid\\b.*\\bdrop|daddr\\s+(?!!=).*\\b(drop|reject)|OUTPUT\\b.*(?<!! )(-d|--destination)\\s.*(DROP|REJECT))\\b.*$");
     private static final Pattern IPTABLES = Pattern.compile("(?m)^(:OUTPUT\\s+(DROP|REJECT)\\b|-A\\s+OUTPUT\\b.*-j\\s+(DROP|REJECT)\\b)");
 
     private final Machine machine;
     private final Report report;
-    private final Processes processes;
     private final Sockets sockets;
-    private final Map<Integer, String> users = new HashMap<>();
+    private final Users users;
 
-    Outbound(Machine machine, Report report, Processes processes, Sockets sockets) {
+    Outbound(Machine machine, Report report, Users users, Sockets sockets) {
         this.machine = machine;
         this.report = report;
-        this.processes = processes;
+        this.users = users;
         this.sockets = sockets;
-        final String text = machine.read("/etc/passwd");
-        for (String s : (text == null ? "" : text).split("\n")) {
-            final String[] p = s.split(":");
-            if (p.length > 2 && p[2].matches("\\d{1,9}")) {
-                users.putIfAbsent(Integer.parseInt(p[2]), p[0]);
-            }
-        }
     }
 
     void check(List<Torrc> tors, List<WebServer> webs) {
@@ -50,17 +40,20 @@ final class Outbound {
     }
 
     private void connections(List<Torrc> tors, List<WebServer> webs) {
+        // By the settings and who owns the keys, not by the name of a program, which anyone can choose.
+        // tor as root would be root's: not left out, as that is seldom only tor
         final Set<Integer> tor = new HashSet<>();
-        processes.named("tor").forEach(p -> tor.add(p.uid()));
-        final Set<String> torUsers = new HashSet<>(TOR_USERS);
-        tors.forEach(t -> torUsers.add(t.last("User")));
+        final Set<String> torUsers = new HashSet<>();
+        for (Torrc t : tors) {
+            torUsers.add(t.last("User"));
+            t.services.stream().map(x -> machine.owner(x.dir)).filter(u -> u > 0).forEach(tor::add);
+        }
         final Set<String> webUsers = new HashSet<>(WEB_USERS);
         webs.forEach(w -> webUsers.add(String.valueOf(w.user)));
         for (Sockets.Socket s : sockets.outgoing) {
             final Address.Range to = s.remote().range();
-            final String user = users.getOrDefault(s.uid(), String.valueOf(s.uid()));
-            // tor as root would be root's: not left out, as that is seldom only tor
-            if (to != Address.Range.PUBLIC || s.uid() != 0 && tor.contains(s.uid()) || torUsers.contains(user)) {
+            final String user = users.name(s.uid());
+            if (to != Address.Range.PUBLIC || tor.contains(s.uid()) || users.isTors(s.uid()) || torUsers.contains(user)) {
                 continue;
             }
             final boolean web = webUsers.contains(user) || webUsers.contains(String.valueOf(s.uid()));
@@ -115,10 +108,12 @@ final class Outbound {
             final String s = machine.read(f);
             nft.append(s == null ? "" : s.replaceAll("(?m)#.*$", "")).append("\n");
         }
-        final boolean both = NFT.matcher(NFT_SET.matcher(INVALID.matcher(nft).replaceAll("")).replaceAll("")).find() || ufw() || units(webs);
+        final boolean loaded = !machine.isDirectory("/etc/systemd/system") || !machine.glob("/etc/systemd/system/*.wants/nftables.service").isEmpty();
+        final boolean both = loaded && NFT.matcher(NFT_SET.matcher(OF_NO_USE.matcher(nft).replaceAll("")).replaceAll("")).find() || ufw() || units(webs);
         final boolean four = iptables("/etc/iptables/rules.v4", "/etc/sysconfig/iptables", "/etc/iptables/iptables.rules");
         final boolean six = iptables("/etc/iptables/rules.v6", "/etc/sysconfig/ip6tables", "/etc/iptables/ip6tables.rules");
         if (both || four && six) {
+            report.notChecked("whether the firewall's rules are in force: only the files with them were read");
             return;
         }
         report.add(new Finding("outbound.no-firewall", Severity.LOW, four ? "The firewall keeps programs from connecting past Tor over IPv4, not IPv6"
@@ -131,7 +126,7 @@ final class Outbound {
     private boolean iptables(String... files) {
         for (String f : files) {
             final String s = machine.read(f);
-            if (s != null && IPTABLES.matcher(INVALID.matcher(s).replaceAll("")).find()) {
+            if (s != null && IPTABLES.matcher(OF_NO_USE.matcher(s).replaceAll("")).find()) {
                 return true;
             }
         }

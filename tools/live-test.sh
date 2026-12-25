@@ -103,6 +103,7 @@ remove_all() {
     created=
 }
 remove_audit() {
+    # Only ever a name that this script made, and only if it made the directory
     [ -z "$audit_dir" ] || on_site "rm -rf $audit_dir" || { echo "live-test: STILL ON THE SERVER, delete it: $audit_dir" >&2; return 1; }
     audit_dir=
 }
@@ -193,10 +194,11 @@ java=$(on_site "java -version 2>&1" | sed -n 's/.*version "\([0-9]*\).*/\1/p' | 
 if [ "${java:-0}" -lt 17 ]; then
     skip "12 the audit: no Java 17 or later on the site's machine"
 else
-    audit_dir=$(on_site "mktemp -d /tmp/hokorobi-audit.XXXXXX")
-    case $audit_dir in
-        /tmp/hokorobi-audit.*[!A-Za-z0-9]*|'') audit_dir=; die "no directory for the audit on the site's machine" ;;
-    esac
+    # Named here: what the server prints may begin with a greeting, and this is deleted later
+    dir=/tmp/hokorobi-audit.$(openssl rand -hex 8)
+    case ${dir#/tmp/hokorobi-audit.} in *[!0-9a-f]*|'') die "no name for a directory" ;; esac
+    on_site "umask 077; mkdir $dir" || die "no directory for the audit on the site's machine"
+    audit_dir=$dir
     (cd "$work/zip" && tar cf - .) | on_site "tar xf - -C $audit_dir" || die "cannot copy the zip's contents to the site's machine"
     on_site "$audit_dir/hokorobi-*/bin/hokorobi audit" > "$work/audit.out" 2> "$work/err"; got=$?
     if [ $got -ne 2 ] && grep -q '^onion services: ' "$work/audit.out"; then
@@ -211,7 +213,7 @@ else
 fi
 
 # 2
-[ -z "$access_log" ] || before=$(on_site "wc -l < $access_log" | tr -d ' ')
+[ -z "$access_log" ] || before=$(on_site "wc -l < $access_log" | tail -1 | tr -cd 0-9)
 scan no-token
 if [ $got -eq 2 ] && [ ! -s "$work/no-token.out" ] && grep -q 'no valid token' "$work/err"; then
     pass " 2 no scan without the token"
@@ -219,7 +221,7 @@ else
     fail " 2 a scan without the token: exit status $got"
 fi
 if [ -n "$access_log" ]; then
-    on_site "tail -n +$((before + 1)) $access_log" | grep 'site-check/' > "$work/log"
+    on_site "tail -n +$((${before:-0} + 1)) $access_log" | grep 'site-check/' > "$work/log"
     : > "$work/err"
     if [ ! -s "$work/log" ]; then
         fail " 2 the log shows no request of Hokorobi: is it the right one, with the user agent?"

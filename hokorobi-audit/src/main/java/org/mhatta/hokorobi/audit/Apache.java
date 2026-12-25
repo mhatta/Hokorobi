@@ -20,6 +20,10 @@ final class Apache extends WebServer {
     static final List<String> FILES = List.of("/etc/apache2/apache2.conf", "/etc/apache2/httpd.conf", "/etc/httpd/conf/httpd.conf",
             "/usr/local/apache2/conf/httpd.conf", "/usr/local/etc/apache24/httpd.conf");
     private static final int MAX_DEPTH = 40;
+    private static final int MAX_BLOCKS = 100;
+    private static final int MAX_LINE = 100_000;
+    private static final int MAX_HTACCESS_LINE = 8192;
+    private static final String[] SET = {"setenvif", "setenvifnocase", "setenvifexpr", "browsermatch", "browsermatchnocase"};
     private static final Pattern VARIABLE = Pattern.compile("\\$\\{([A-Za-z0-9_]+)}");
     /* Often built in: that no LoadModule names them says nothing */
     private static final Set<String> BUILT_IN = Set.of("core", "so", "http", "unixd", "log_config", "logio", "version", "watchdog",
@@ -32,6 +36,8 @@ final class Apache extends WebServer {
     private final Set<String> modules = new HashSet<>();
     private final Directive top;
     private String serverRoot;
+    /* For the values of variables, which can double with each line */
+    private int room = 4_000_000;
 
     Apache(Machine machine, Report report, String file) {
         super(machine, report);
@@ -113,6 +119,11 @@ final class Apache extends WebServer {
         if (text == null) {
             return;
         }
+        parse(text, path, open, depth);
+    }
+
+    /* @param depth of files that include each other, or -1 for a file of a site, which may set less */
+    private void parse(String text, String path, List<Directive> open, int depth) {
         final int base = open.size();
         final StringBuilder line = new StringBuilder();
         for (String s : text.split("\r?\n", -1)) {
@@ -139,6 +150,10 @@ final class Apache extends WebServer {
             }
             return;
         }
+        // Apache takes no longer line either
+        if (depth < 0 && s.length() > MAX_HTACCESS_LINE) {
+            return;
+        }
         final boolean block = s.startsWith("<");
         final String t = replace(block ? s.substring(1).replaceFirst(">\\s*$", "") : s);
         final List<String> words = words(t);
@@ -147,13 +162,21 @@ final class Apache extends WebServer {
         }
         final Directive at = open.get(open.size() - 1);
         final Directive d = new Directive(words.get(0), words.subList(1, words.size()), path);
+        if (block && open.size() >= MAX_BLOCKS) {
+            // Kept in the count, to find the ends
+            report.failed(path + ": more than " + MAX_BLOCKS + " blocks in each other");
+            open.add(new Directive("(off)", List.of(), path));
+            return;
+        }
         if (block) {
             // What does not apply is read as well, to find its end, and then hangs nowhere;
             // a condition that does goes for its content
             final boolean condition = d.is("ifmodule", "ifdefine", "ifversion", "iffile", "ifdirective", "ifsection");
             if (at.is("(off)") || condition && !applies(d)) {
                 open.add(new Directive("(off)", List.of(), path));
-            } else if (condition || d.is("if", "elseif", "else", "limit", "limitexcept", "macro")) {
+            } else if (d.is("limit", "limitexcept") && d.args().stream().anyMatch(m -> m.equalsIgnoreCase("GET")) != d.is("limit")) {
+                open.add(new Directive("(off)", List.of(), path)); // other requests than those to read
+            } else if (condition || d.is("limit", "limitexcept", "macro")) {
                 open.add(new Directive(at.name(), at.written(), at.args(), at.children(), at.file()));
             } else {
                 at.children().add(d);
@@ -164,8 +187,12 @@ final class Apache extends WebServer {
         if (at.is("(off)")) {
             return;
         }
+        if (depth < 0) {
+            at.children().add(d);
+            return;
+        }
         switch (d.name()) {
-            case "define" -> variables.put(d.arg(0), d.arg(1));
+            case "define" -> define(d.arg(0), d.arg(1), path);
             case "undefine" -> variables.remove(d.arg(0));
             case "loadmodule" -> modules.add(d.arg(0).replaceFirst("_module$", ""));
             case "serverroot" -> serverRoot = d.arg(0);
@@ -218,8 +245,28 @@ final class Apache extends WebServer {
         return p.startsWith("/") ? p : serverRoot + "/" + p;
     }
 
+    private void define(String name, String value, String path) {
+        room -= value.length();
+        if (room < 0) {
+            report.failed(path + ": variables that grow too long");
+            return;
+        }
+        variables.put(name, value);
+    }
+
     private String replace(String s) {
-        return VARIABLE.matcher(s).replaceAll(m -> Matcher.quoteReplacement(variables.getOrDefault(m.group(1), m.group())));
+        final Matcher m = VARIABLE.matcher(s);
+        final StringBuilder b = new StringBuilder();
+        int at = 0;
+        while (m.find()) {
+            b.append(s, at, m.start()).append(variables.getOrDefault(m.group(1), m.group()));
+            at = m.end();
+            if (b.length() > MAX_LINE) {
+                report.failed("a line that variables make too long");
+                break;
+            }
+        }
+        return at == 0 ? s : b.append(s, at, s.length()).toString();
     }
 
     private boolean applies(Directive d) {
@@ -279,8 +326,15 @@ final class Apache extends WebServer {
                 }
             });
         }
+        final ApacheAccess rules = new ApacheAccess(variables(r), true);
+        // What stands in no block.  RewriteRule there is not for the sites
+        final Directive outside = new Directive("", List.of(), top.file());
+        top.children().stream().filter(d -> !PATHS.contains(d.name()) && !d.is("virtualhost")).forEach(outside.children()::add);
+        access(outside, r, new ApacheAccess(variables(r), sites.isEmpty()), served, Set.of());
         for (Directive d : all) {
-            access(d, r, served, reached.stream().noneMatch(s -> s.block() == d) ? reached : Set.of());
+            if (PATHS.contains(d.name()) || d.is("virtualhost")) {
+                access(d, r, rules, served, reached.stream().noneMatch(s -> s.block() == d) ? reached : Set.of());
+            }
             d.walk(x -> {
                 for (String url : backends(x)) {
                     if (Reach.elsewhere(url) != null) {
@@ -309,17 +363,20 @@ final class Apache extends WebServer {
                         + " include the file there)."));
     }
 
-    private void access(Directive d, Reach r, List<String> served, Set<Site> overriding) {
+    private void access(Directive d, Reach r, ApacheAccess rules, List<String> served, Set<Site> overriding) {
         d.walk(x -> {
-            if (!PATHS.contains(x.name()) && !x.is("virtualhost")) {
+            if (!PATHS.contains(x.name()) && !x.is("virtualhost", "")) {
                 return;
             }
-            final String rule = localRule(x, r);
-            if (rule == null || !isServed(x, served) || !overriding.isEmpty() && overriding.stream().allMatch(s -> denies(s.block(), x))) {
+            final Verdict v = rules.verdict(x, r);
+            if (v == Verdict.SAME || !isServed(x, served)
+                    || !overriding.isEmpty() && overriding.stream().allMatch(s -> replaces(s.block(), x, r, rules))) {
                 return;
             }
             final boolean status = x.children("sethandler").anyMatch(h -> h.arg(0).matches("server-status|server-info|ldap-status|balancer-manager"));
-            localAccess(status ? Severity.HIGH : Severity.MEDIUM, x.file(), "<" + x.text() + "> " + rule);
+            final String rule = rules.shown(x, r);
+            localAccess(v, status ? Severity.HIGH : Severity.MEDIUM, x.file(),
+                    ((x.name().isEmpty() ? "" : "<" + x.text() + "> ") + (rule == null ? "" : rule)).strip());
         });
     }
 
@@ -333,57 +390,33 @@ final class Apache extends WebServer {
                 || served.stream().anyMatch(s -> s.contains("$"));
     }
 
-    private static boolean denies(Directive site, Directive global) {
-        return site.children(global.name()).filter(d -> d.args().equals(global.args())).anyMatch(d -> d.children().stream()
-                .anyMatch(c -> c.text().matches("(?i)require all denied|deny from all") || c.is("sethandler") && c.arg(0).equalsIgnoreCase("none")));
+    /* What a site says of the same place goes before what stands outside of it */
+    private static boolean replaces(Directive site, Directive global, Reach r, ApacheAccess rules) {
+        return site.children(global.name()).filter(d -> d.args().equals(global.args())).anyMatch(d ->
+                r.visitors(d).stream().anyMatch(c -> rules.passes(d, c) != null)
+                        || d.children("sethandler").anyMatch(h -> h.arg(0).equalsIgnoreCase("none")));
     }
 
-    /** The rule of a block that lets in local clients and no others, or null. */
-    static String localRule(Directive block, Reach r) {
-        String found = null;
-        for (Directive d : block.children()) {
-            if (d.is("requireany")) {
-                found = found != null ? found : localRule(d, r);
-            } else if (d.is("requireall")) {
-                // With anything else that must hold, being local is not enough
-                final boolean only = d.children().stream().allMatch(c -> !c.is("require") || lets(c, r)
-                        || c.text().matches("(?i)require (all granted|not .*)"));
-                if (only && found == null) {
-                    found = d.children("require").filter(c -> lets(c, r)).map(Directive::text).findFirst().orElse(null);
-                }
-            } else if (d.is("require") && d.arg(0).equalsIgnoreCase("all") && d.arg(1).equalsIgnoreCase("granted")) {
-                return null; // open to everyone, and meant so
-            } else if (d.is("require", "allow") && lets(d, r)) {
-                found = found != null ? found : d.text();
-            }
-        }
-        return found;
-    }
-
-    private static boolean lets(Directive d, Reach r) {
-        final List<String> a = d.args();
-        if (d.is("allow")) {
-            return a.stream().skip(1).anyMatch(r::isLetInBy);
-        }
-        return switch (Text.lower(d.arg(0))) {
-            case "local" -> r.local;
-            case "ip", "host" -> a.stream().skip(1).anyMatch(r::isLetInBy);
-            case "expr" -> r.local && String.join(" ", a).matches("(?s).*REMOTE_ADDR.*127\\\\?\\.0.*");
-            default -> false;
-        };
-    }
-
-    /** Checks an {@code .htaccess} file in a directory of the site. */
-    static String htaccess(String text, String file, Reach r) {
+    /** Checks an {@code .htaccess} file in a directory of the site, which may be written by anyone. */
+    void htaccess(String text, String file, Reach r) {
         final Directive block = new Directive("directory", List.of(), file);
-        for (String s : text.split("\r?\n")) {
-            final String t = s.strip();
-            if (!t.isEmpty() && !t.startsWith("#") && !t.startsWith("<")) {
-                final String[] w = t.split("\\s+");
-                block.children().add(new Directive(w[0], List.of(w).subList(1, w.length), file));
+        parse(text, file, new ArrayList<>(List.of(block)), -1);
+        final List<Directive> env = variables(r);
+        env.addAll(block.all(SET));
+        final ApacheAccess rules = new ApacheAccess(env, true);
+        for (Directive d : block.all("directory", "files", "filesmatch")) {
+            final Verdict v = rules.verdict(d, r);
+            if (v != Verdict.SAME) {
+                final String rule = rules.shown(d, r);
+                localAccess(v, Severity.MEDIUM, file, rule == null ? "" : rule);
             }
         }
-        return localRule(block, r);
+    }
+
+    private List<Directive> variables(Reach r) {
+        final List<Directive> l = new ArrayList<>();
+        applying(r).forEach(d -> l.addAll(d.all(SET)));
+        return l;
     }
 
     /** The directories that the sites serve. */

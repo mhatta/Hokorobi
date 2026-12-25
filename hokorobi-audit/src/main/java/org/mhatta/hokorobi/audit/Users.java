@@ -1,0 +1,32 @@
+package org.mhatta.hokorobi.audit;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+
+/** The users of the machine, from {@code /etc/passwd}. */
+final class Users {
+    /* As distributions name the user that tor runs as */
+    private static final Set<String> TOR = Set.of("debian-tor", "tor", "_tor", "toranon");
+
+    private final Map<Integer, String> names = new HashMap<>();
+
+    Users(Machine machine) {
+        final String text = machine.read("/etc/passwd");
+        for (String s : (text == null ? "" : text).split("\n")) {
+            final String[] p = s.split(":");
+            if (p.length > 2 && p[2].matches("\\d{1,9}")) {
+                names.putIfAbsent(Integer.parseInt(p[2]), p[0]);
+            }
+        }
+    }
+
+    /** The name, or the number if there is none. */
+    String name(int uid) {
+        return names.getOrDefault(uid, String.valueOf(uid));
+    }
+
+    boolean isTors(int uid) {
+        return TOR.contains(name(uid));
+    }
+}

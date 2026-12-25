@@ -14,6 +14,8 @@ New:
   - Whether the server behind the service answers on other addresses too.
   - Apache, nginx, HAProxy: rules for local clients, which let in everyone who
     comes over Tor; clearnet sites at the same port; paths served on all sites.
+    The rules are worked out, and the tests compare the result with what the
+    real Apache and nginx do (`tools/access-rules.sh`).
   - PHP-FPM's status page, Grafana's `auth.proxy`.
   - SSH: a host key that the machine also shows elsewhere.
   - Ways out past Tor: open connections, proxies to other hosts, mail, OCSP

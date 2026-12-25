@@ -112,10 +112,15 @@ abstract class WebServer {
         }
     }
 
-    void localAccess(Severity severity, String file, String seen) {
-        report.add(new Finding(id() + ".local-access", severity, "What is meant for local clients is open to every visitor of the service",
-                file, seen, "Tor connects from the machine itself, so this rule lets everyone in.  Turn the page off, or ask for"
-                        + " a password, or serve it at a port that no HiddenServicePort leads to."));
+    void localAccess(Verdict v, Severity severity, String file, String seen) {
+        if (v == Verdict.LETS_IN) {
+            report.add(new Finding(id() + ".local-access", severity, "What is meant for local clients is open to every visitor of the service",
+                    file, seen, "Tor connects from the machine itself, so this rule lets everyone in.  Turn the page off, or ask for"
+                            + " a password, or serve it at a port that no HiddenServicePort leads to."));
+        } else {
+            report.add(new Finding(id() + ".local-access", Severity.LOW, "A rule goes by the address of the client, and is not understood",
+                    file, seen, "See for yourself whether it lets in what comes from the machine itself, as all visitors of the service do."));
+        }
     }
 
     void fetches(String file, String host) {

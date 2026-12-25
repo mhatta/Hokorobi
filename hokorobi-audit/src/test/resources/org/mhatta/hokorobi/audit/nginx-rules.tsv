@@ -1,0 +1,39 @@
+# What the real nginx does: "open" if a request from 127.0.0.1 gets the page and one from
+# elsewhere does not.  Lines are parted by " ; ", and what stands outside of the block by "@@".
+# Made by tools/access-rules.sh
+open	allow 127.0.0.1; deny all;
+open	allow 127.0.0.0/8; deny all;
+same	allow ::1; deny all;
+same	allow 127.0.0.2; deny all;
+same	deny all; allow 127.0.0.1;
+open	deny 198.51.100.77; allow 127.0.0.1;
+open	deny 198.51.100.0/24;
+same	allow all; deny all;
+same	allow 127.0.0.1;
+same	deny all;
+same	deny 127.0.0.1;
+same	allow 10.0.0.0/8; deny all;
+open	allow 10.0.0.0/8; allow 127.0.0.1; deny all;
+open	satisfy any; auth_basic x; auth_basic_user_file PW; allow 127.0.0.1; deny all;
+same	satisfy all; auth_basic x; auth_basic_user_file PW; allow 127.0.0.1; deny all;
+same	auth_basic x; auth_basic_user_file PW; allow 127.0.0.1; deny all;
+same	auth_basic x; auth_basic_user_file PW;
+open	satisfy any; allow 127.0.0.1; deny all;
+open	if ($remote_addr != 127.0.0.1) { return 403; }
+same	if ($remote_addr = 127.0.0.1) { return 403; }
+open	if ($remote_addr !~ "^127\.") { return 403; }
+same	if ($remote_addr ~ ^127\.) { return 403; }
+open	if ($remote_addr !~* "^(127\.|10\.)") { return 444; }
+open	geo $in { default 0; 127.0.0.1 1; }@@if ($in = 0) { return 403; }
+same	geo $in { default 0; 127.0.0.1 1; }@@if ($in) { return 403; }
+open	geo $in { default 1; 127.0.0.0/8 0; }@@if ($in) { return 403; }
+same	geo $in { default 1; 127.0.0.0/8 0; 127.0.0.1 1; }@@if ($in) { return 403; }
+open	geo $remote_addr $in { default 1; 127.0.0.0/8 0; }@@if ($in) { return 404; }
+open	map $remote_addr $m { default 0; 127.0.0.1 1; }@@if ($m = 0) { return 403; }
+open	map $remote_addr $m { default 1; ~^127\. 0; }@@if ($m) { return 403; }
+open	geo $in { default 0; 127.0.0.1 1; } map $in $deny { 0 1; 1 0; }@@if ($deny) { return 403; }
+open	geo $realm { default "x"; 127.0.0.1 off; }@@auth_basic $realm; auth_basic_user_file PW;
+open	allow 127.0.0.1; deny all;@@location = /other { deny all; }
+same	allow 127.0.0.1; deny all;@@allow all;
+same	map $http_user_agent $bot { default 0; ~nothing 1; }@@if ($bot) { return 403; }
+same	if ($request_method = POST) { return 403; }

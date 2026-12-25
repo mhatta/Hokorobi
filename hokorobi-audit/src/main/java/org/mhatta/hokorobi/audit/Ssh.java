@@ -37,7 +37,7 @@ final class Ssh {
         final Set<String> files = new LinkedHashSet<>();
         files.add(FILE);
         for (Processes.Process p : processes.named("sshd")) {
-            if (p.after("-f") != null && p.after("-f").startsWith("/")) {
+            if (p.isRoots() && p.after("-f") != null && p.after("-f").startsWith("/")) {
                 files.add(p.after("-f"));
             }
         }

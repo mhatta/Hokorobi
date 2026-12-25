@@ -6,6 +6,14 @@ import java.util.List;
 /** The programs that are running, from {@code /proc}. */
 final class Processes {
     record Process(String program, List<String> args, int uid) {
+        /**
+         * Whether root started it.  Anyone can give a program any name, and
+         * settings of their own.  Unknown counts as root: no one can hide it.
+         */
+        boolean isRoots() {
+            return uid <= 0;
+        }
+
         /** What follows one of these options, or null. */
         String after(String... options) {
             for (int i = 0; i + 1 < args.size(); i++) {

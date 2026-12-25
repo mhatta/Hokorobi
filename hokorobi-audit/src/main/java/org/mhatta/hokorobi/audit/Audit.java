@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 
 import org.mhatta.hokorobi.Finding;
 import org.mhatta.hokorobi.Report;
@@ -41,6 +42,7 @@ public final class Audit {
     private final Report report;
     private final Machine machine;
     private final Processes processes;
+    private final Users users;
     private final List<Torrc> tors = new ArrayList<>();
     private final Reach reach = new Reach();
 
@@ -49,6 +51,7 @@ public final class Audit {
         this.report = report;
         machine = new Machine(settings.root(), report);
         processes = new Processes(machine);
+        users = new Users(machine);
     }
 
     public static void run(Settings settings, Report report) throws NoServiceException {
@@ -61,7 +64,7 @@ public final class Audit {
         }
         final List<Torrc.Service> services = tors.stream().flatMap(t -> t.services.stream()).toList();
         if (services.isEmpty() && settings.servicePorts().isEmpty()) {
-            throw new NoServiceException(report.isComplete() ? "no onion service in the torrc of this machine: name the file with"
+            throw new NoServiceException(report.notChecked().isEmpty() ? "no onion service in the torrc of this machine: name the file with"
                     + " --torrc, or if tor runs on another machine, the ports that it leads to with --service-ports"
                     : "no onion service found, but not all could be read: " + report.notChecked().get(0));
         }
@@ -78,8 +81,8 @@ public final class Audit {
             report.notChecked("open ports and connections: there is no /proc/net/tcp here, so only settings were read");
         }
         final List<WebServer> webs = new ArrayList<>();
-        first(Apache.FILES, "Apache", "apache2", "httpd").ifPresent(f -> webs.add(new Apache(machine, report, f)));
-        first(Nginx.FILES, "nginx", "nginx").ifPresent(f -> webs.add(new Nginx(machine, report, f)));
+        settings("Apache", Apache.FILES, List.of("apache2", "httpd"), this::apacheFile).forEach(f -> webs.add(new Apache(machine, report, f)));
+        settings("nginx", Nginx.FILES, List.of("nginx"), this::nginxFile).forEach(f -> webs.add(new Nginx(machine, report, f)));
         final Applications applications = new Applications(machine, report);
         // A server may pass requests on to another, which may pass them on again
         for (int i = 0, before = -1; i < MAX_ROUNDS && before != reach.size(); i++) {
@@ -93,7 +96,8 @@ public final class Audit {
         final Ssh ssh = new Ssh(machine, report, processes, sockets);
         ssh.check(reach);
         listening(sockets, webs, ssh);
-        new Outbound(machine, report, processes, sockets).check(tors, webs);
+        unknown(sockets, webs, applications, ssh);
+        new Outbound(machine, report, users, sockets).check(tors, webs);
         keys(services, webs);
         if (webs.isEmpty()) {
             report.notChecked("the web server: no Apache or nginx found that the service leads to");
@@ -102,13 +106,66 @@ public final class Audit {
         report.count("web servers", webs.size());
     }
 
-    private Optional<String> first(List<String> files, String title, String... programs) {
-        final Optional<String> f = files.stream().filter(machine::isFile).findFirst();
-        if (f.isPresent() && !processes.mayRun(programs)) {
-            report.notChecked(title + ": installed, but not running, so its settings were not looked at");
-            return Optional.empty();
+    /*
+     * The settings that a web server runs with: those that it was started
+     * with, or the usual ones.  Without a list of programs, the usual ones.
+     */
+    private Set<String> settings(String title, List<String> usual, List<String> programs, Function<Processes.Process, String> file) {
+        final Set<String> l = new LinkedHashSet<>();
+        final Optional<String> first = usual.stream().filter(machine::isFile).findFirst();
+        final List<Processes.Process> running = programs.stream().flatMap(p -> processes.named(p).stream()).toList();
+        if (running.isEmpty()) {
+            if (first.isPresent() && !processes.mayRun(programs.toArray(new String[0]))) {
+                report.notChecked(title + ": installed, but not running, so its settings were not looked at");
+            } else {
+                first.ifPresent(l::add);
+            }
+            return l;
         }
-        return f;
+        final Set<String> others = new LinkedHashSet<>();
+        for (Processes.Process p : running) {
+            final String f = file.apply(p);
+            if (f == null) {
+                if (p.isRoots()) {
+                    first.ifPresentOrElse(l::add, () -> report.failed(title + " is running, and its settings are not in a usual place"));
+                }
+            } else if (!p.isRoots()) {
+                others.add(f); // perhaps a worker of root's
+            } else if (f.startsWith("/") && machine.isFile(f)) {
+                l.add(f);
+            } else {
+                report.failed(title + " is running with the settings " + f + ", which " + (f.startsWith("/") ? "are not there: in a container,"
+                        + " run the audit inside" : "cannot be found without its working directory"));
+            }
+        }
+        if (l.isEmpty() && others.isEmpty()) {
+            first.ifPresent(l::add);
+        }
+        others.stream().filter(f -> !l.contains(f)).forEach(f -> report.notChecked("settings of a program called like " + title
+                + " that not root started: " + f));
+        return l;
+    }
+
+    /* The file that Apache was told to read, or null */
+    private String apacheFile(Processes.Process p) {
+        final String dir = p.after("-d");
+        final String f = p.after("-f");
+        if (f != null) {
+            return f.startsWith("/") || dir == null ? f : dir + "/" + f;
+        }
+        return dir == null ? null : List.of("/apache2.conf", "/conf/httpd.conf", "/httpd.conf").stream().map(n -> dir + n)
+                .filter(machine::isFile).findFirst().orElse(dir + "/apache2.conf");
+    }
+
+    /* The same for nginx.  Its workers do not show it, and are left out by the name of the process */
+    private String nginxFile(Processes.Process p) {
+        final String dir = p.after("-p");
+        final String f = p.after("-c");
+        if (f != null) {
+            return f.startsWith("/") || dir == null ? f : dir + "/" + f;
+        }
+        return dir == null ? null : List.of("/conf/nginx.conf", "/nginx.conf").stream().map(n -> dir + n)
+                .filter(machine::isFile).findFirst().orElse(dir + "/conf/nginx.conf");
     }
 
     private Set<String> torrcs() {
@@ -131,10 +188,14 @@ public final class Audit {
         l.addAll(machine.glob("/etc/tor/instances/*/torrc"));
         for (Processes.Process p : processes.named("tor")) {
             final String f = p.after("-f", "--torrc-file");
-            if (f == null || !f.startsWith("/")) {
+            if (f == null || !f.startsWith("/") || l.contains(f)) {
                 continue;
             }
-            if (machine.isFile(f)) {
+            if (!isTors(p)) {
+                // Anyone can call a program tor, and write its settings
+                report.notChecked("a program called tor that neither root nor a user for tor started reads " + f + ": if it is yours,"
+                        + " audit it with --torrc");
+            } else if (machine.isFile(f)) {
                 l.add(f);
             } else {
                 report.failed("a tor that is running reads " + f + ", which is not there: in a container, run the audit inside");
@@ -146,6 +207,10 @@ public final class Audit {
         return l;
     }
 
+    private boolean isTors(Processes.Process p) {
+        return p.isRoots() || users.isTors(p.uid());
+    }
+
     private void tor() {
         for (Torrc t : tors) {
             if (t.services.isEmpty()) {
@@ -155,7 +220,7 @@ public final class Audit {
                 report.add(new Finding("torrc.single-onion", Severity.HIGH, "The services of this tor are not anonymous: single onion services",
                         t.file, "HiddenServiceNonAnonymousMode", "If the location should be hidden, remove HiddenServiceSingleHopMode and"
                                 + " HiddenServiceNonAnonymousMode and make a new onion address.  If the site is public anyway, this is fine."));
-            } else if (t.last("HSLayer2Nodes").isEmpty() && processes.withArgument("vanguards").isEmpty()
+            } else if (t.last("HSLayer2Nodes").isEmpty() && processes.withArgument("vanguards").stream().noneMatch(this::isTors)
                     && !machine.exists("/etc/tor/vanguards.conf")) {
                 report.add(new Finding("torrc.no-vanguards", Severity.INFO, "Full Vanguards are not in use", t.file, "",
                         "Nothing for most services: tor protects every service with a lighter form.  For one that stays up for more than"
@@ -256,6 +321,24 @@ public final class Audit {
         }
     }
 
+    /* Says which of the servers behind the service are none that the audit knows */
+    private void unknown(Sockets sockets, List<WebServer> webs, Applications applications, Ssh ssh) {
+        final String title = "its server is none whose settings are known (Apache, nginx, HAProxy, Grafana, OpenSSH).  See for yourself"
+                + " whether it takes visitors of the service, who come from the machine itself, for local ones";
+        for (int port : reach.ports) {
+            final boolean used = !sockets.known || sockets.listening.stream().anyMatch(s -> s.local().port() == port);
+            if (used && !ssh.ports().contains(port) && !applications.isAt(port)
+                    && webs.stream().noneMatch(w -> w.listens().stream().anyMatch(l -> l.matches(port)))) {
+                report.notChecked("port " + port + ": " + title);
+            }
+        }
+        for (String s : reach.sockets) {
+            if (!applications.isAt(s) && webs.stream().noneMatch(w -> w.listens().stream().anyMatch(l -> s.equals(l.socket())))) {
+                report.notChecked(s + ": " + title);
+            }
+        }
+    }
+
     private void keys(List<Torrc.Service> services, List<WebServer> webs) {
         final Set<String> roots = new LinkedHashSet<>();
         for (WebServer w : webs) {
@@ -263,6 +346,7 @@ public final class Audit {
         }
         final Set<String> own = new LinkedHashSet<>();
         services.forEach(s -> own.add(s.dir));
-        new Copies(machine, report, own, roots, settings.search(), reach).check();
+        new Copies(machine, report, own, roots, settings.search(),
+                webs.stream().filter(w -> w instanceof Apache).map(w -> (Apache) w).findFirst().orElse(null), reach).check();
     }
 }

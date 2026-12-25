@@ -178,11 +178,11 @@ public class AuditTest {
 
     @Test
     public void rulesForLocalClients() throws IOException {
-        final String[] open = {"Require local", "Require ip 10.0.0.0/8 127.0.0.1", "Require ip ::1", "Require host localhost",
+        final String[] open = {"Require local", "Require ip 10.0.0.0/8 127.0.0.1", "Require host localhost",
             "Order deny,allow\nDeny from all\nAllow from 127.0.0.0/255.0.0.0 ::1", "<RequireAny>\nRequire local\nRequire valid-user\n</RequireAny>",
             "<RequireAll>\nRequire all granted\nRequire local\n</RequireAll>", "Require expr %{REMOTE_ADDR} == '127.0.0.1'",
             "require \\\n local"};
-        final String[] closed = {"Require all denied", "Require valid-user", "Require ip 10.0.0.0/8", "Require all granted",
+        final String[] closed = {"Require ip ::1", "Require all denied", "Require valid-user", "Require ip 10.0.0.0/8", "Require all granted",
             "<RequireAll>\nRequire local\nRequire valid-user\n</RequireAll>", "# Require local", "Require not ip 127.0.0.1",
             "<IfModule mod_nothing.c>\nRequire local\n</IfModule>"};
         for (String s : open) {
@@ -247,10 +247,10 @@ public class AuditTest {
         final String start = "server { listen 127.0.0.1:8080; server_name " + ONION + "; root /var/www/onion;\n";
         nginx(start + "}\n");
         expect(NONE);
-        final String[] open = {"location /s { stub_status; allow 127.0.0.1; deny all; }", "location ~ \"^/a{2}\" { allow ::1; deny all; }",
+        final String[] open = {"location /s { stub_status; allow 127.0.0.1; deny all; }", "location ~ \"^/a{2}\" { allow 127.0.0.1; deny all; }",
             "allow 127.0.0.0/8; deny all;", "location /a { satisfy any; auth_basic x; allow 127.0.0.1; deny all; }",
             "location /a { if ($remote_addr = 127.0.0.1) { return 200; } }"};
-        final String[] closed = {"location /s { deny all; }", "location /a { auth_basic x; allow 127.0.0.1; deny all; }",
+        final String[] closed = {"location /s { allow ::1; deny all; }", "location /s { deny all; }", "location /a { auth_basic x; allow 127.0.0.1; deny all; }",
             "location /a { allow 10.0.0.0/8; deny all; }", "# allow 127.0.0.1; deny all;\n",
             "location /l { content_by_lua_block { if x then allow = \"127.0.0.1\"; end } deny all; }"};
         for (String s : open) {
@@ -444,6 +444,122 @@ public class AuditTest {
         } finally {
             Files.delete(outside);
         }
+    }
+
+    private String notChecked() {
+        final Report r = audit();
+        assertEquals(TextReport.of(r), NONE, ids(r));
+        return String.join("\n", r.notChecked());
+    }
+
+    @Test
+    public void saysWhichServersItDoesNotKnow() throws IOException {
+        assertFalse(notChecked().contains("none whose settings"));
+        more("/etc/tor/torrc", "HiddenServicePort 81 127.0.0.1:9000\nHiddenServicePort 82 unix:/run/app.sock\n");
+        sockets("0100007F:1F90 0A 33", "0100007F:2328 0A 1000");
+        assertTrue(notChecked(), notChecked().contains("port 9000: its server is none") && notChecked().contains("/run/app.sock: its server"));
+    }
+
+    @Test
+    public void readsTheSettingsThatAServerRunsWith() throws IOException {
+        file("/srv/a.conf", "Listen 127.0.0.1:8080\n<Location /server-status>\nSetHandler server-status\nRequire local\n</Location>\n");
+        file("/proc/1/cmdline", "init\0");
+        file("/proc/50/cmdline", "/usr/sbin/apache2\0-f\0/srv/a.conf\0-k\0start\0");
+        expect("HIGH apache.local-access");
+        file("/proc/50/cmdline", "/usr/sbin/apache2\0-f\0/not/there.conf\0");
+        assertFalse(audit().isComplete());
+        // One that anyone started is not believed, and root's is still read
+        file("/proc/51/cmdline", "apache2\0-f\0/srv/a.conf\0");
+        file("/proc/51/status", "Uid:\t1000\t1000\t1000\t1000\n");
+        file("/proc/50/cmdline", "/usr/sbin/apache2\0-k\0start\0");
+        assertTrue(notChecked(), notChecked().contains("not root started: /srv/a.conf"));
+        nginx("server { listen 127.0.0.1:8080; }\n");
+        file("/srv/n.conf", "http { server { listen 127.0.0.1:8080; allow 127.0.0.1; deny all; } }\n");
+        file("/proc/50/cmdline", "nginx: master process /usr/sbin/nginx -c /srv/n.conf\0");
+        expect("MEDIUM nginx.local-access");
+    }
+
+    @Test
+    public void noOneCanSpeakForTor() throws IOException {
+        file("/proc/1/cmdline", "init\0");
+        file("/proc/50/cmdline", "/usr/sbin/apache2\0-k\0start\0");
+        file("/proc/60/cmdline", "tor\0-f\0/home/me/torrc\0");
+        file("/proc/60/status", "Uid:\t1000\t1000\t1000\t1000\n");
+        file("/home/me/torrc", "ORPort 9001\n");
+        sockets("0100007F:1F90 0A 33", "0501A8C0:9C41 01 1000 057100CB:0050");
+        final Report r = audit();
+        assertEquals("LOW outbound.connection", ids(r));
+        assertTrue(TextReport.of(r).contains("reads /home/me/torrc"));
+        file("/proc/60/status", "Uid:\t110\t110\t110\t110\n");
+        assertEquals("LOW outbound.connection, MEDIUM torrc.relay", ids(audit()));
+    }
+
+    @Test
+    public void searchesWhatLinksOnTheSiteLeadTo() throws IOException {
+        file("/data/files/k", KEY);
+        file("/data/htaccess/.htaccess", "Require local\n");
+        Files.createSymbolicLink(root.resolve("var/www/onion/nowhere"), Path.of("/gone"));
+        expect(NONE);
+        Files.createSymbolicLink(root.resolve("var/www/onion/files"), Path.of("/data/files"));
+        Files.createSymbolicLink(root.resolve("var/www/onion/more"), Path.of("../../../data/htaccess"));
+        expect("HIGH key.copy, MEDIUM apache.local-access");
+        // Also where it was searched already, as no part of the site
+        Files.delete(root.resolve("var/www/onion/files"));
+        Files.delete(root.resolve("var/www/onion/more"));
+        file("/home/me/pub/k", KEY);
+        expect("MEDIUM key.copy");
+        Files.createSymbolicLink(root.resolve("var/www/onion/me"), Path.of("/home/me/pub/k"));
+        assertTrue(ids(audit()).contains("HIGH key.copy"));
+    }
+
+    @Test
+    public void readsAnIndexInParts() throws IOException {
+        for (int before : new int[] {0, 1024 * 1024 - 40, 1024 * 1024 - 10, 3_000_000}) {
+            file("/home/me/x/.git/index", "DIRC\0\0\0\2" + "x".repeat(before) + "tor/hs_ed25519_secret_key\0" + "y".repeat(50));
+            expect("HIGH key.copy");
+        }
+        file("/home/me/x/.git/index", "DIRC\0\0\0\4..tor/hs_ed25519_public_key\0" + "x".repeat(2_000_000) + "secret_key\0");
+        expect("HIGH key.copy");
+    }
+
+    @Test
+    public void firewallsThatAreNotInUse() throws IOException {
+        Files.createDirectories(root.resolve("etc/systemd/system/sysinit.target.wants"));
+        expect("LOW outbound.no-firewall");
+        file("/etc/systemd/system/sysinit.target.wants/nftables.service", "");
+        expect(NONE);
+        file("/etc/nftables.conf", "table inet f { chain o { type filter hook output priority 0; policy accept;\n ip daddr 192.0.2.1 drop\n } }\n");
+        expect("LOW outbound.no-firewall");
+        file("/etc/nftables.conf", "table inet f { chain o { type filter hook output priority 0; policy accept;\n meta skuid 33 ip daddr != 127.0.0.0/8 drop\n } }\n");
+        expect(NONE);
+    }
+
+    @Test
+    public void settingsWithoutEnd() throws IOException {
+        file("/etc/apache2/mods-enabled/x.conf", "<Location /a>\n".repeat(60_000));
+        assertTrue(String.join("", audit().notChecked()).contains("blocks in each other"));
+        final StringBuilder b = new StringBuilder("Define A0 xxxxxxxxxx\n");
+        for (int i = 1; i < 60; i++) {
+            b.append("Define A").append(i).append(" ${A").append(i - 1).append("}${A").append(i - 1).append("}\n");
+        }
+        file("/etc/apache2/mods-enabled/x.conf", b.toString());
+        assertFalse(audit().isComplete());
+    }
+
+    @Test(timeout = 60_000)
+    public void anHtaccessFileMadeToBeSlow() throws IOException {
+        final String[] slow = {"SetEnvIf Remote_Addr ((.?){50}){50}x a\nRequire env a\n", "Require expr " + "!".repeat(8000) + "-R '10.0.0.0/8'\n",
+            "RewriteCond %{REMOTE_ADDR} (((.*)*)*)*x [" + ",".repeat(8000) + "]\nRewriteRule ^ - [" + ",".repeat(8000) + "]\n",
+            ("Require expr " + "REMOTE_ADDR && ".repeat(500) + "\n").repeat(8), "<Files x>\n".repeat(5000)};
+        for (String s : slow) {
+            file("/var/www/onion/.htaccess", s);
+            audit();
+        }
+    }
+
+    @Test
+    public void whatAHostNameWithAPasswordIs() {
+        assertEquals("api.example.org", Reach.elsewhere("https://user:secret@api.example.org/"));
     }
 
     @Test

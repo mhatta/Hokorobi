@@ -137,6 +137,8 @@ so, and the exit status is 3 rather than 0.
 
 - If tor runs on another machine, name the ports of this one that the service
   leads to: `--service-ports 8080`.
+- Programs that are running tell where their settings are, if root started them:
+  anyone else can call a program `tor`.  Name yours with `--torrc`.
 - `--torrc FILE` if tor's settings are not in the usual place, `--search DIR` to
   look for copies of the key there too.
 - `--root DIR` audits a copy of a server's files, such as the image of a
@@ -204,10 +206,16 @@ the onion address, but treat it as something to keep to yourself.
 - The audit knows tor, Apache, nginx, HAProxy, PHP-FPM, Grafana, OpenSSH,
   Postfix, Exim and msmtp, in the places where Debian and most others keep
   their settings.  It does not know Arti, Caddy, lighttpd, or your own
-  application, which may also take visitors for local ones.  It cannot see into
-  containers: run it inside.
+  application, which may also take visitors for local ones; "Not checked" names
+  the ports with such a server.  It cannot see into containers: run it inside.
+- Rules that go by the client's address are worked out for a visitor who comes
+  from the machine itself and for one who does not.  Where that fails, the
+  report says that there is a rule to look at.  Modules such as `mod_remoteip`
+  and `realip`, which change the address, are not taken into account.
 - The audit sees the connections of one moment, not DNS, and firewall rules only
-  in the usual files.
+  in the usual files, not whether they are in force.
+- The search for copies of keys stops at 500,000 files in each place.  The
+  report then says so, and the exit status is 3 rather than 0.
 - I2P is planned (a transport of its own, and a router plugin that also
   checks the settings of the tunnels), and not there yet.
 

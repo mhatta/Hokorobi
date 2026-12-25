@@ -1,0 +1,80 @@
+# What the real apache does: "open" if a request from 127.0.0.1 gets the page and one from
+# elsewhere does not.  Lines are parted by " ; ", and what stands outside of the block by "@@".
+# Made by tools/access-rules.sh
+open	Require local
+open	Require ip 127.0.0.1
+open	Require ip 127
+open	Require ip 127.0
+open	Require ip 127.0.0.0/8
+open	Require ip 127.0.0.0/255.0.0.0
+same	Require ip ::1
+open	Require ip ::1 127.0.0.1
+same	Require ip 10.0.0.0/8
+open	Require ip 10.0.0.0/8 127.0.0.1
+same	Require ip 127.0.0.2
+same	Require ip 127.0.1.0/24
+open	Require ip 126.0.0.0/7
+open	Require ip 127.0.0.0/31
+open	Require host localhost
+same	Require all granted
+same	Require all denied
+same	Require all granted ; Require local
+open	Require all denied ; Require local
+open	<RequireAll> ; Require all granted ; Require not ip 198.51.100.77 ; </RequireAll>
+open	<RequireAll> ; Require all granted ; Require not ip 198.51.100.0/24 192.0.2.0/24 ; </RequireAll>
+same	<RequireAll> ; Require all granted ; Require not ip 127.0.0.1 ; </RequireAll>
+open	<RequireAll> ; Require local ; Require ip 127.0.0.1 ; </RequireAll>
+same	<RequireAll> ; Require local ; Require ip 10.0.0.0/8 ; </RequireAll>
+open	<RequireAny> ; <RequireAll> ; Require local ; </RequireAll> ; </RequireAny>
+open	<RequireAll> ; <RequireAny> ; Require local ; Require ip 10.1.1.1 ; </RequireAny> ; Require all granted ; </RequireAll>
+open	<RequireAll> ; Require all granted ; <RequireNone> ; Require ip 198.51.100.77 ; </RequireNone> ; </RequireAll>
+same	<RequireAll> ; Require all granted ; <RequireNone> ; Require local ; </RequireNone> ; </RequireAll>
+same	Require method GET
+open	Require expr %{REMOTE_ADDR} == '127.0.0.1'
+open	Require expr "%{REMOTE_ADDR} == '127.0.0.1'"
+same	Require expr %{REMOTE_ADDR} != '127.0.0.1'
+open	Require expr %{REMOTE_ADDR} -ipmatch '127.0.0.0/8'
+open	Require expr -R '127.0.0.0/8'
+same	Require expr ! -R '127.0.0.0/8'
+open	Require expr "-R '10.0.0.0/8' || -R '127.0.0.0/8'"
+open	Require expr %{REMOTE_ADDR} =~ /^127\./
+open	Require expr %{REMOTE_ADDR} =~ m#^127\.#
+same	Require expr %{REMOTE_ADDR} !~ /^127\./
+open	Require expr %{REMOTE_ADDR} in {'127.0.0.1','10.0.0.1'}
+open	SetEnvIf Remote_Addr ^127\. in@@Require env in
+open	SetEnvIf Remote_Addr ^198\. bad@@<RequireAll> ; Require all granted ; Require not env bad ; </RequireAll>
+open	SetEnvIf Remote_Addr ^127\. in=1@@Order deny,allow ; Deny from all ; Allow from env=in
+same	SetEnvIf User-Agent curl in@@Require env nothing
+open	Order allow,deny ; Allow from 127.0.0.1
+open	Order deny,allow ; Deny from all ; Allow from 127.0.0.1
+open	Order deny,allow ; Deny from all ; Allow from localhost
+same	Order allow,deny ; Allow from all
+same	Order allow,deny ; Allow from all ; Deny from 127.0.0.1
+same	Order allow,deny ; Allow from 127.0.0.1 ; Deny from all
+same	Order deny,allow ; Allow from 127.0.0.1
+same	Order deny,allow ; Deny from 127.0.0.1
+same	Order deny,allow ; Deny from all
+open	<Limit GET> ; Require local ; </Limit>
+same	<Limit POST> ; Require local ; </Limit>
+open	<LimitExcept POST> ; Require local ; </LimitExcept>
+same	<LimitExcept GET POST> ; Require local ; </LimitExcept>
+open	<If "%{REMOTE_ADDR} != '127.0.0.1'"> ; Require all denied ; </If>
+same	<If "%{REMOTE_ADDR} == '127.0.0.1'"> ; Require all denied ; </If>
+open	<If "-R '127.0.0.0/8'"> ; Require all granted ; </If> ; <Else> ; Require all denied ; </Else>
+open	<If "-R '10.0.0.0/8'"> ; Require all denied ; </If> ; <ElseIf "! -R '127.0.0.0/8'"> ; Require all denied ; </ElseIf>
+open	Require all denied ; <If "-R '127.0.0.0/8'"> ; Require all granted ; </If>
+open	RewriteEngine on ; RewriteCond %{REMOTE_ADDR} !^127\. ; RewriteRule .* - [F]
+open	RewriteEngine on ; RewriteCond %{REMOTE_ADDR} !^127\.0\.0\.1$ ; RewriteCond %{REQUEST_URI} index ; RewriteRule ^ - [F,L]
+open	RewriteEngine on ; RewriteCond %{REMOTE_ADDR} !=127.0.0.1 ; RewriteRule ^ - [R=404]
+same	RewriteEngine on ; RewriteCond %{REMOTE_ADDR} ^127\. ; RewriteRule ^ - [F]
+open	RewriteEngine on ; RewriteCond %{REMOTE_ADDR} ^127\. ; RewriteRule ^ - [L] ; RewriteRule ^ - [F]
+open	RewriteEngine on ; RewriteCond %{REMOTE_ADDR} ^10\. [OR] ; RewriteCond %{REMOTE_ADDR} ^198\. ; RewriteRule ^ - [F]
+open	RewriteEngine on ; RewriteCond %{REMOTE_ADDR} !^127\. ; RewriteRule ^ https://example.org/ [R=302,L]
+open	RewriteEngine on ; RewriteCond expr "! -R '127.0.0.0/8'" ; RewriteRule ^ - [F]
+same	RewriteEngine on ; RewriteRule ^nothing - [F]
+same	RewriteEngine off ; RewriteCond %{REMOTE_ADDR} !^127\. ; RewriteRule .* - [F]
+same	AuthType Basic ; AuthName x ; AuthUserFile PW ; Require valid-user
+open	AuthType Basic ; AuthName x ; AuthUserFile PW ; Require valid-user ; Require local
+same	AuthType Basic ; AuthName x ; AuthUserFile PW ; <RequireAll> ; Require valid-user ; Require local ; </RequireAll>
+open	AuthType Basic ; AuthName x ; AuthUserFile PW ; Require valid-user ; Order deny,allow ; Deny from all ; Allow from 127.0.0.1 ; Satisfy any
+same	AuthType Basic ; AuthName x ; AuthUserFile PW ; Require valid-user ; Order deny,allow ; Deny from all ; Allow from 127.0.0.1 ; Satisfy all
