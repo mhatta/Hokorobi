@@ -4,7 +4,11 @@ import java.io.IOException;
 import java.net.Socket;
 import java.util.concurrent.TimeUnit;
 
-/** A transport that stops when the scan has taken too long. */
+/**
+ * A transport that stops when the scan has taken too long, and that asks a
+ * second time where there was no answer: over Tor, one connection of a hundred
+ * may fail for no fault of the service.
+ */
 final class LimitedTransport implements Transport {
 
     /** The scan's time is up.  Unchecked: no check should take it for the failure of one request. */
@@ -14,6 +18,8 @@ final class LimitedTransport implements Transport {
 
     private final Transport transport;
     private final long deadline;
+    /* Few: a service that is down should not take twice the time */
+    private int repeats = 5;
 
     LimitedTransport(Transport transport, long millis) {
         this.transport = transport;
@@ -32,6 +38,18 @@ final class LimitedTransport implements Transport {
 
     @Override
     public Socket connect(int port, Channel channel, int timeoutMillis) throws IOException {
+        try {
+            return connectOnce(port, channel, timeoutMillis);
+        } catch (ConnectFailure e) {
+            if (e.kind() != ConnectFailure.Kind.UNREACHABLE || repeats <= 0) {
+                throw e;
+            }
+            repeats--;
+            return connectOnce(port, channel, timeoutMillis);
+        }
+    }
+
+    private Socket connectOnce(int port, Channel channel, int timeoutMillis) throws IOException {
         final long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
         if (left <= 0) {
             throw new TimeUp();

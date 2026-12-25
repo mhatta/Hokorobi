@@ -111,6 +111,64 @@ public class HostileTest {
     }
 
     @Test
+    public void asksASecondTimeWhereAnAnswerFailed() throws Exception {
+        final java.util.Set<String> seen = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+            // The first time, one hangs up and one breaks off
+            if (path.equals("/key") && seen.add(path)) {
+                return;
+            }
+            if (path.equals("/.git/HEAD") && seen.add(path)) {
+                c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 23\r\n\r\nre".getBytes(StandardCharsets.US_ASCII));
+                return;
+            }
+            if (path.equals("/")) {
+                HostileServer.html(c, "<title>x</title><a href=/key>k</a>");
+            } else if (path.equals("/key")) {
+                HostileServer.html(c, KEY);
+            } else if (path.equals("/.git/HEAD")) {
+                HostileServer.send(c, "200 OK", "", "ref: refs/heads/master\n".getBytes(StandardCharsets.US_ASCII));
+            } else {
+                HostileServer.missing(c);
+            }
+        })) {
+            final Report r = scan(s);
+            assertTrue(r.notChecked().toString(), r.isComplete());
+            assertTrue(has(r, "web.private-key") && has(r, "web.exposed-file"));
+        }
+    }
+
+    @Test
+    public void connectsASecondTimeButNotForEver() throws Exception {
+        final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        final Transport t = new Transport() {
+            @Override
+            public String host() {
+                return "x.onion";
+            }
+
+            @Override
+            public boolean hasPorts() {
+                return true;
+            }
+
+            @Override
+            public java.net.Socket connect(int port, Channel channel, int timeoutMillis) throws IOException {
+                calls.incrementAndGet();
+                throw new ConnectFailure(port == 22 && calls.get() > 1 ? ConnectFailure.Kind.CLOSED : ConnectFailure.Kind.UNREACHABLE, "x", null);
+            }
+        };
+        final Report once = new Report("x");
+        new Scanner(t, new Options(1, 1, 1000, 1, List.of(22), List.of()), x -> { }).scan(List.of(), once);
+        assertTrue(once.isComplete());
+        assertEquals(2, calls.getAndSet(100));
+        final Report r = new Report("x");
+        new Scanner(t, new Options(1, 1, 1000, 1, List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), List.of()), x -> { }).scan(List.of(), r);
+        assertFalse(r.isComplete());
+        assertEquals(115, calls.get());
+    }
+
+    @Test
     public void aPageThatBreaksOffIsNotClean() throws Exception {
         try (HostileServer s = new HostileServer(true, (path, host, c) ->
                 c.getOutputStream().write("HTTP/1.1 404 No\r\nContent-Type: text/html\r\nContent-Length: 99\r\n\r\nabc".getBytes(StandardCharsets.US_ASCII)))) {

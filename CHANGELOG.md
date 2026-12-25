@@ -43,6 +43,9 @@ Repaired:
   takes to recognize them.
 - Links to host names with an underscore were overlooked.
 
+- A request that failed made the whole scan incomplete.  It is now made a second
+  time, up to a limit: over Tor a circuit breaks now and then.
+
 New:
 
 - `--baseline` and `--save`: tell what is new since an earlier report.

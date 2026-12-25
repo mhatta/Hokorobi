@@ -118,7 +118,17 @@ passed=0 failed=0 left_out=0
 pass() { passed=$((passed + 1)); echo "PASS  $*"; }
 fail() {
     failed=$((failed + 1)); echo "FAIL  $*"
-    [ ! -s "$work/err" ] || grep -v 'checking: \|^  at ' "$work/err" | tail -3 | sed 's/[a-z2-7]\{56\}\.onion/ADDRESS.onion/g; s/^/        /'
+    [ ! -s "$work/err" ] || grep -v 'checking: \|^  at ' "$work/err" | tail -3 | mask
+}
+# For what is shown: people paste it elsewhere
+mask() {
+    sed 's/[a-z2-7]\{56\}\.onion/ADDRESS.onion/g; s/^/        /'
+}
+# What a scan with exit status 3 could not check: the reason why
+reasons() {
+    sed -n '/^Not checked:/,/^$/p' "$work/$1.out" | sed '1d; /^$/d' | mask > "$work/reasons"
+    head -8 "$work/reasons"
+    [ "$(wc -l < "$work/reasons")" -le 8 ] || echo "          ... ($(wc -l < "$work/reasons" | tr -d ' ') in all)"
 }
 skip() { left_out=$((left_out + 1)); echo "SKIP  $*"; }
 
@@ -179,8 +189,12 @@ else
 fi
 if [ -n "$access_log" ]; then
     on_site "tail -n +$((before + 1)) $access_log" | grep 'site-check/' > "$work/log"
+    : > "$work/err"
     if [ ! -s "$work/log" ]; then
         fail " 2 the log shows no request of Hokorobi: is it the right one, with the user agent?"
+        # shellcheck disable=SC2016
+        on_site "grep -ls well-known/hokorobi.txt $(dirname "$access_log")/*.log" 2>/dev/null \
+            | sed 's/^/        there are requests for a token in /'
     elif grep -qv '"GET \(/\|/\.well-known/hokorobi\.txt\) HTTP' "$work/log"; then
         fail " 2 the log shows other requests than for / and the token"
     else
@@ -200,7 +214,7 @@ put .well-known/hokorobi.txt "$work/token" || die "cannot put the token on the s
 scan full --baseline "$work/last.json" --save "$work/last.json"
 case $got in
     0|1) pass " 3 a full scan with the token: exit status $got" ;;
-    *) fail " 3 a full scan with the token: exit status $got" ;;
+    *) fail " 3 a full scan with the token: exit status $got"; reasons full ;;
 esac
 if [ $got -eq 2 ]; then
     # The rest would fail in the same way
@@ -209,12 +223,17 @@ if [ $got -eq 2 ]; then
 fi
 if [ -s "$work/full.out" ]; then
     echo "      See whether you expect this:"
-    sed -n -e '/^\[/p' -e '/^Not checked:/,/^$/p' "$work/full.out" | sed 's/^/        /'
+    grep '^\[' "$work/full.out" | mask
+    # Limits and the like; what failed is above
+    [ $got -eq 3 ] || reasons full
 fi
 if [ -s "$work/last.json" ]; then
     scan again --baseline "$work/last.json"
     if [ $got -eq 0 ] && ! grep -q '^\[' "$work/again.out"; then
         pass " 9 a second scan finds nothing new"
+    elif [ $got -eq 3 ]; then
+        fail " 9 a second scan is not complete (exit status 3):"
+        reasons again
     else
         fail " 9 a second scan: exit status $got (does the site change by itself?)"
         grep '^\[' "$work/again.out" | sed 's/^/        /'
@@ -239,7 +258,7 @@ if [ -n "$bridges" ]; then
     scan bridges --data-dir "$work/data2" --bridges-file "$bridges" $short
     case $got in
         0|1) pass "10 a scan through a bridge" ;;
-        *) fail "10 a scan through a bridge: exit status $got" ;;
+        *) fail "10 a scan through a bridge: exit status $got"; reasons bridges ;;
     esac
 else
     skip "10 a scan through a bridge: no --bridges-file"
@@ -281,6 +300,7 @@ if { [ $got -eq 0 ] || [ $got -eq 1 ]; } && grep -q 'scanned without a token' "$
     pass " 4 --without-token, and the report says so"
 else
     fail " 4 --without-token: exit status $got"
+    reasons without-token
 fi
 
 # 7: a valid address that no one has

@@ -36,6 +36,8 @@ public final class HttpClient {
     private final boolean tls;
     private final String authority;
     private final int timeoutMillis;
+    /* Few: a server that hangs up on everything should not take twice the time */
+    private int repeats = 5;
 
     /**
      * @param hostName the name for the Host header and for the URLs, or null for the transport's host
@@ -65,8 +67,28 @@ public final class HttpClient {
         return get(rawPathAndQuery, maxBody, authority);
     }
 
-    /** With another Host header. */
+    /**
+     * With another Host header.  What breaks off is asked for a second time,
+     * within limits: a GET may be repeated, and Tor's circuits do break.
+     */
     public Response get(String rawPathAndQuery, int maxBody, String hostHeader) throws IOException {
+        try {
+            final Response r = getOnce(rawPathAndQuery, maxBody, hostHeader);
+            if (!r.broken() || repeats <= 0) {
+                return r;
+            }
+        } catch (Transport.ConnectFailure e) {
+            throw e; // the transport has its own way to repeat
+        } catch (IOException e) {
+            if (repeats <= 0) {
+                throw e;
+            }
+        }
+        repeats--;
+        return getOnce(rawPathAndQuery, maxBody, hostHeader);
+    }
+
+    private Response getOnce(String rawPathAndQuery, int maxBody, String hostHeader) throws IOException {
         final String path = target(rawPathAndQuery);
         final URI url = URI.create((tls ? "https://" : "http://") + authority + path);
         // A TLS handshake is one more answer to wait for
