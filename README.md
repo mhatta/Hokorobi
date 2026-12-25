@@ -21,7 +21,8 @@ Hokorobi is written in Java and reaches the Tor network through
 - It only reads: GET requests, and the greetings of other ports.  It tries no
   login and exploits nothing.  Links that look as if they changed something
   (`/logout`, `?action=delete`, ...) are left alone, and the report says so.
-- It connects to the service and nowhere else, whatever the pages link to.
+- It connects to the service and nowhere else, whatever the pages link to.  The
+  way there leads over Tor, and over your bridge if you name one.
 - It does not compare sites with each other or keep what it finds.
 - Reports say where a key, a position or a name is shown, but do not repeat it.
   The strings of `--secrets-file` and the values in the query of a URL
@@ -70,7 +71,10 @@ reads it from a file, and `--address-file -` from standard input.
 
 `--bridges-file FILE` connects to Tor through bridges, one a line as
 [bridges.torproject.org](https://bridges.torproject.org/) gives them.  Plain,
-obfs4 and WebTunnel bridges work; Snowflake and meek do not.
+obfs4 and WebTunnel bridges work; Snowflake and meek do not.  For a
+WebTunnel bridge, unless its line has an IP address in `addr=`, this machine
+asks its DNS server for the name of the bridge's web site.  The network can see
+that, though not what you scan.
 
 ### From cron
 
@@ -106,9 +110,9 @@ page) is listed under "Not checked" and does not count as a failure.
 ### A service without a web server
 
 There is nowhere to put the token.  On the server itself, `--key-dir` takes its
-place: whoever can read the directory of the service may scan it.  Only the
-file `hostname` in it is read, never the key.  As the user that tor runs as,
-on Debian for example:
+place, and the report notes it: whoever can read the directory of the service
+may scan it.  Only the file `hostname` in it is read, never the key.  As the
+user that tor runs as, on Debian for example:
 
 ```
 sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
@@ -129,7 +133,7 @@ sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
 | `web.other-site` | another site of the server answers to an unknown Host header |
 | `web.server-signature`, `web.stack-trace` | what error pages tell |
 | `web.directory-listing` | listed directories |
-| `web.clearnet-redirect`, `web.cookie-domain`, `web.clearnet-resource`, `web.analytics-id` | ties to the clearnet |
+| `web.clearnet-redirect`, `web.clearnet-resource`, `web.clearnet-header`, `web.cookie-domain`, `web.analytics-id` | ties to the clearnet: where pages lead by themselves, what they load, hosts in headers such as Content-Security-Policy |
 | `web.ip-address`, `web.private-address` | IPv4 and IPv6 addresses in headers and pages |
 | `web.image-metadata` | Exif and XMP in JPEG, PNG and WebP: position, serial numbers, names |
 | `web.document-metadata` | author, program and time zone in PDF |

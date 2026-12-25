@@ -4,21 +4,30 @@ import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.jsoup.Jsoup;
 import org.mhatta.hokorobi.http.Response;
 
 /** Reads references as browsers do, which take far more than {@link URI} does. */
 public final class Links {
-    private static final Pattern PARTS = Pattern.compile("([A-Za-z][A-Za-z0-9+.-]*:)?(//[^/?]*)?(.*)", Pattern.DOTALL);
+    private static final Pattern SCHEME = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*:");
+    private static final Pattern REFRESH = Pattern.compile("\\s*[\\d.]*\\s*[;,]?\\s*(?:url\\s*=\\s*)?(['\"]?)(.*)", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private Links() {}
 
     /**
      * The address that a reference on a page means, without its fragment;
-     * null if it names none, or only a place on the page itself.
+     * null if it names none, or only a place on the page itself.  As the URL
+     * standard has it (url.spec.whatwg.org); {@link URI#resolve} would take
+     * "a//b" for "a/b", among others.
      *
+     * @param base an http or https address
      * @throws URISyntaxException if it cannot be understood
      */
     public static URI resolve(URI base, String ref) throws URISyntaxException {
@@ -28,35 +37,89 @@ public final class Links {
         if (s.isEmpty()) {
             return null;
         }
-        Matcher m = PARTS.matcher(s);
-        m.matches();
-        final boolean web = m.group(1) == null || Text.lower(m.group(1)).matches("https?:");
-        if (web && s.indexOf('\\') >= 0) {
-            m = PARTS.matcher(s.replace('\\', '/'));
-            m.matches();
-        }
-        final String scheme = m.group(1) == null ? "" : m.group(1);
-        final String authority = m.group(2) == null ? "" : "//" + ascii(m.group(2).substring(2));
-        String rest = encode(m.group(3));
-        if (scheme.isEmpty() && authority.isEmpty() && rest.startsWith("?")) {
-            rest = base.getRawPath() + rest; // URI.resolve() would drop the file's name
-        }
-        if (!authority.isEmpty() && !rest.startsWith("/")) {
-            rest = "/" + rest;
-        }
-        try {
-            final URI u = base.resolve(new URI(scheme + authority + rest)).normalize();
-            final String p = u.getRawPath();
-            if (p == null || !p.startsWith("/..")) {
-                return u;
+        String scheme = Text.lower(base.getScheme()) + ":";
+        final Matcher m = SCHEME.matcher(s);
+        final boolean named = m.lookingAt();
+        if (named) {
+            final String other = Text.lower(m.group());
+            s = s.substring(m.end());
+            if (!other.equals("http:") && !other.equals("https:")) {
+                return new URI(other + encode(s));
             }
-            // Above the root there is only the root
-            final String path = p.replaceFirst("^(?:/\\.\\.)+(?=/|$)", "");
-            return new URI(u.getScheme() + "://" + u.getRawAuthority() + (path.startsWith("/") ? path : "/" + path)
-                    + (u.getRawQuery() == null ? "" : "?" + u.getRawQuery()));
-        } catch (IllegalArgumentException e) {
-            throw new URISyntaxException(ref, "not an address");
+            // "http:a" on an http page is "a", and on an https page "http://a"
+            if (!other.equals(scheme)) {
+                s = "//" + s;
+            }
+            scheme = other;
         }
+        final int question = s.indexOf('?');
+        String path = (question < 0 ? s : s.substring(0, question)).replace('\\', '/');
+        String query = question < 0 ? "" : s.substring(question);
+        String authority = base.getRawAuthority();
+        if (path.startsWith("//")) {
+            path = path.replaceFirst("^/+", "");
+            final int slash = path.indexOf('/');
+            authority = ascii(slash < 0 ? path : path.substring(0, slash));
+            path = slash < 0 ? "/" : path.substring(slash);
+        } else if (path.isEmpty()) {
+            path = base.getRawPath();
+            query = question < 0 && base.getRawQuery() != null ? "?" + base.getRawQuery() : query;
+        } else if (!path.startsWith("/")) {
+            path = base.getRawPath().substring(0, base.getRawPath().lastIndexOf('/') + 1) + path;
+        }
+        // A colon without a port
+        authority = authority.endsWith(":") ? authority.substring(0, authority.length() - 1) : authority;
+        if (authority.isEmpty()) {
+            throw new URISyntaxException(ref, "no host");
+        }
+        return new URI(scheme + "//" + authority + withoutDots(encode(path)) + encode(query));
+    }
+
+    /* "." and ".." only, also as %2e: two slashes in a row are not one */
+    private static String withoutDots(String path) {
+        final String[] parts = path.split("/", -1);
+        final Deque<String> kept = new ArrayDeque<>();
+        for (int i = path.startsWith("/") ? 1 : 0; i < parts.length; i++) {
+            final String p = Text.lower(parts[i]).replace("%2e", ".");
+            final boolean last = i == parts.length - 1;
+            if (p.equals("..")) {
+                kept.pollLast();
+            }
+            if (!p.equals(".") && !p.equals("..")) {
+                kept.addLast(parts[i]);
+            } else if (last) {
+                kept.addLast("");
+            }
+        }
+        return "/" + String.join("/", kept);
+    }
+
+    /** Where a page sends the visitor after some time, by a header or a meta element. */
+    public static List<URI> refreshes(Response r) {
+        final List<String> all = new ArrayList<>();
+        r.headers("Refresh").forEach(h -> all.add(header(h)));
+        if (r.isHtml()) {
+            final String t = r.text();
+            if (Text.lower(t).contains("refresh")) {
+                Jsoup.parse(t).select("meta[http-equiv~=(?i)^refresh$][content]").forEach(e -> all.add(e.attr("content")));
+            }
+        }
+        final List<URI> to = new ArrayList<>();
+        for (String s : all) {
+            final Matcher m = REFRESH.matcher(s);
+            if (m.matches()) {
+                final int end = m.group(1).isEmpty() ? -1 : m.group(2).indexOf(m.group(1));
+                try {
+                    final URI u = resolve(r.url(), end < 0 ? m.group(2) : m.group(2).substring(0, end));
+                    if (u != null) {
+                        to.add(u);
+                    }
+                } catch (URISyntaxException e) {
+                    // it leads nowhere
+                }
+            }
+        }
+        return to;
     }
 
     /** Where an answer sends the visitor, or null if that is no address. */
@@ -80,8 +143,15 @@ public final class Links {
         if (authority.chars().allMatch(c -> c < 0x80)) {
             return authority;
         }
+        final int at = authority.lastIndexOf('@');
+        if (at >= 0) {
+            return encode(authority.substring(0, at)) + "@" + ascii(authority.substring(at + 1));
+        }
+        final int colon = authority.lastIndexOf(':');
+        final boolean port = colon >= 0 && authority.substring(colon + 1).chars().allMatch(c -> c >= '0' && c <= '9');
         try {
-            return IDN.toASCII(authority, IDN.ALLOW_UNASSIGNED);
+            return IDN.toASCII(port ? authority.substring(0, colon) : authority, IDN.ALLOW_UNASSIGNED)
+                    + (port ? authority.substring(colon) : "");
         } catch (IllegalArgumentException e) {
             throw new URISyntaxException(authority, "not a host name");
         }

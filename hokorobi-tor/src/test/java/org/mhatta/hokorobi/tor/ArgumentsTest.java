@@ -114,6 +114,12 @@ public class ArgumentsTest {
     }
 
     @Test
+    public void saysBeforeTheScanThatAReportCannotBeSaved() {
+        refused("scan", "--save", "/nonexistent/x.json", ONION);
+        refused("scan", "--save", System.getProperty("java.io.tmpdir"), ONION);
+    }
+
+    @Test
     public void tooManyToListCountFromFailOnUp() throws Exception {
         final Report r = new Report(ONION);
         for (int i = 0; i < 60; i++) {

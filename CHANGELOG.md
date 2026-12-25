@@ -8,9 +8,10 @@ before.
 Changes to mind when you upgrade:
 
 - **New exit status 3**: nothing was found, but something that should have been
-  checked could not be, or there were too many findings to list.  0.1.0 answered 0.  `--allow-incomplete` brings that
-  back.
-- Port 443 is scanned besides port 80, even if port 80 only redirects there, so a scan may find more and take longer.
+  checked could not be, or there were too many findings to list.  0.1.0
+  answered 0.  `--allow-incomplete` brings that back.
+- Port 443 is scanned besides port 80, even if port 80 only redirects there, so
+  a scan may find more and take longer.
 - `--max-images` is now `--max-files` and counts PDF files as well.  The old
   name still works.
 
@@ -24,7 +25,8 @@ Repaired:
   `/css/reset.css` is read.
 - Links that browsers understand and Java does not were passed over: those with
   Japanese or other letters written as they are, or with characters such as
-  `|`.  So were the links of pages without a Content-Type.
+  `|`.  So were the links of pages without a Content-Type, and `/a//b` was read
+  as `/a/b`.
 - The strings of `--secrets-file` are found in pages in Shift_JIS, EUC-JP and
   other encodings, as HTML entities, and percent-encoded in links.  An entry may
   be as short as two kanji.
@@ -47,6 +49,9 @@ New:
   `--accept-file`: findings to leave alone.
 - `web.admin-page`: Munin, AWStats, Webalizer, HAProxy's statistics, SmokePing,
   phpMyAdmin, phpPgAdmin, Adminer and PHP-FPM's status.
+- `web.clearnet-header`: clearnet hosts in Content-Security-Policy,
+  Access-Control-Allow-Origin, Link and other headers.  `web.clearnet-redirect`
+  also sees the Refresh header and `<meta http-equiv="refresh">`.
 - `web.document-metadata`: author, program and time zone of PDF files.
   Metadata of WebP images, and XMP in images.
 - IPv6 addresses in headers and pages, and in `--secrets-file` in any spelling.

@@ -172,13 +172,13 @@ public class HostileTest {
 
     @Test
     public void followsLinksThatAreNotProperlyWritten() throws Exception {
-        for (String link : List.of("/\u65e5\u8a18", "/a|b", "/a b", "http://127.0.0.1:PORT/k#x")) {
+        for (String link : List.of("/\u65e5\u8a18", "/a|b", "/a b", "/a//b", "http://127.0.0.1:PORT/k#x")) {
             for (String type : List.of("Content-Type: text/html\r\n", "")) {
                 try (HostileServer s = new HostileServer(true, (path, host, c) -> {
                     if (path.equals("/")) {
                         HostileServer.send(c, "200 OK", type, ("<html><title>x</title><a href='" + link.replace("PORT", host.replaceAll(".*:", ""))
                                 + "'>.</a><img src='http://cdn.example.com/a|b.png'>").getBytes(StandardCharsets.UTF_8));
-                    } else if (path.matches("/(%E6%97%A5%E8%A8%98|a%7Cb|a%20b|k)")) {
+                    } else if (path.matches("/(%E6%97%A5%E8%A8%98|a%7Cb|a%20b|a//b|k)")) {
                         HostileServer.html(c, KEY);
                     } else {
                         HostileServer.missing(c);
@@ -188,6 +188,61 @@ public class HostileTest {
                     assertTrue(link + type, has(r, "web.private-key"));
                     assertTrue(link + type, has(r, "web.clearnet-resource"));
                 }
+            }
+        }
+    }
+
+    @Test
+    public void seesHostsInHeadersAndRefreshes() throws Exception {
+        for (String header : List.of("Content-Security-Policy: default-src 'self' 'sha256-a.bC/d='; img-src https://*.shop.example.com:443/x data:",
+                "Access-Control-Allow-Origin: https://shop.example.com", "Link: <https://shop.example.com/wp-json/>; rel=\"https://api.w.org/\"",
+                "Alt-Svc: h2=\"shop.example.com:443\"; ma=2592000", "X-Frame-Options: ALLOW-FROM https://shop.example.com/",
+                "Report-To: {\"max_age\":1,\"endpoints\":[{\"url\":\"https://shop.example.com/r\"}]}", "Refresh: 5; url=https://shop.example.com/")) {
+            try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+                if (path.equals("/")) {
+                    HostileServer.send(c, "200 OK", "Content-Type: text/html\r\n" + header + "\r\n", "<title>x</title>".getBytes(StandardCharsets.US_ASCII));
+                } else {
+                    HostileServer.missing(c);
+                }
+            })) {
+                final Report r = scan(s);
+                assertEquals(header + r.groups(), 1, r.groups().size());
+                assertTrue(header, has(r, header.startsWith("Refresh") ? "web.clearnet-redirect" : "web.clearnet-header"));
+                assertTrue(header, r.groups().get(0).finding().evidence().endsWith("shop.example.com"));
+            }
+        }
+        // Nothing of the clearnet, and a page that only a refresh leads to
+        try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+            if (path.equals("/")) {
+                HostileServer.send(c, "200 OK", "Content-Type: text/html\r\nContent-Security-Policy: default-src 'self' http://127.0.0.1 http://x.onion a.b.c1.onion;"
+                        + " report-uri /csp?v=1.2.3\r\nAccess-Control-Allow-Origin: *\r\nAlt-Svc: clear\r\nLink: </a.css>; rel=preload\r\n",
+                        "<title>x</title><meta http-equiv=refresh content='0;url=/next'>".getBytes(StandardCharsets.US_ASCII));
+            } else if (path.equals("/next")) {
+                HostileServer.html(c, KEY);
+            } else {
+                HostileServer.missing(c);
+            }
+        })) {
+            final Report r = scan(s);
+            assertEquals(r.groups().toString(), 1, r.groups().size());
+            assertTrue(has(r, "web.private-key"));
+        }
+    }
+
+    @Test
+    public void anAddressThatWasCutIsNotShown() throws Exception {
+        // As much is read of /.git/HEAD as tells what it is; let the end be anywhere in the address
+        for (int i = 60; i < 110; i++) {
+            final String page = " ".repeat(i) + "2a01:4f8:c0c:1234::7 185.220.101.77 ";
+            try (HostileServer s = new HostileServer(true, (path, host, c) -> {
+                if (path.equals("/.git/HEAD")) {
+                    HostileServer.html(c, page);
+                } else {
+                    HostileServer.missing(c);
+                }
+            })) {
+                final String t = TextReport.of(scan(s, "2a01:4f8:c0c:1234::7", "185.220.101.77"));
+                assertFalse(t, t.contains("2a01") || t.contains("185."));
             }
         }
     }

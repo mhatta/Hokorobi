@@ -205,6 +205,13 @@ final class Arguments {
         if (a.keyDir && a.onion == null) {
             throw new UsageException("--key-dir is for an onion service");
         }
+        if (a.save != null) {
+            // Not only after an hour
+            final Path dir = a.save.toAbsolutePath().getParent();
+            if (dir == null || !Files.isDirectory(dir) || !Files.isWritable(dir) || Files.isDirectory(a.save)) {
+                throw new UsageException("cannot write a file at " + a.save);
+            }
+        }
         a.options = new Options(pages, files, timeout, minutes, ports, secrets);
         a.known = known(baseline, accepted, a.save, a.name());
         return a;

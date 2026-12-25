@@ -19,16 +19,17 @@ public final class Addresses implements Check {
     public void run(Context c) {
         for (Response r : c.site().responses()) {
             for (Map.Entry<String, String> h : r.headers()) {
-                look(c, r, h.getValue(), "in the header " + h.getKey(), true);
+                look(c, r, h.getValue(), "in the header " + h.getKey(), true, false);
             }
             // Scripts are full of numbers that look like addresses
             if (r.isText() && !r.mediaType().endsWith("javascript")) {
-                look(c, r, r.text(), "in the page", false);
+                look(c, r, r.text(), "in the page", false, r.truncated() || r.broken());
             }
         }
     }
 
-    private static void look(Context c, Response r, String s, String place, boolean header) {
+    /* Where a text was cut, its last address may be the beginning of another: of the operator's own, maybe */
+    private static void look(Context c, Response r, String s, String place, boolean header, boolean cut) {
         final Matcher m = IPV4.matcher(s);
         while (m.find()) {
             final int[] a = new int[4];
@@ -37,7 +38,7 @@ public final class Addresses implements Check {
                 a[i] = Integer.parseInt(m.group(i + 1));
                 valid &= a[i] <= 255;
             }
-            if (!valid || VERSION_BEFORE.matcher(s.substring(Math.max(0, m.start() - 12), m.start())).find()) {
+            if (!valid || cut && m.end() == s.length() || VERSION_BEFORE.matcher(s.substring(Math.max(0, m.start() - 12), m.start())).find()) {
                 continue;
             }
             report(c, r, kind(a), m.group(), place, header);
@@ -45,7 +46,7 @@ public final class Addresses implements Check {
         final Matcher six = Hosts.IPV6_IN_TEXT.matcher(s);
         while (six.find()) {
             final String a = Hosts.ipv6(six.group());
-            if (a != null) {
+            if (a != null && !(cut && six.end() == s.length())) {
                 report(c, r, kind6(a), six.group(), place, header);
             }
         }

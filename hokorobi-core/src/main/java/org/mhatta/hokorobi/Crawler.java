@@ -240,6 +240,9 @@ final class Crawler {
         if (r.isRedirect()) {
             add(out, r.url(), r.url(), Links.header(r.header("Location")), false);
         }
+        for (URI u : Links.refreshes(r)) {
+            add(out, r.url(), r.url(), u.toString(), false);
+        }
         if (r.isHtml()) {
             final Document d = Jsoup.parse(r.text());
             URI base = r.url();

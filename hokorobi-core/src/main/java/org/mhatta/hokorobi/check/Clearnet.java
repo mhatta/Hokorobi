@@ -1,5 +1,8 @@
 package org.mhatta.hokorobi.check;
 
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,6 +20,34 @@ public final class Clearnet implements Check {
     private static final Pattern ANALYTICS = Pattern.compile(
             "\\b(UA-\\d{4,10}-\\d{1,4}|GTM-[A-Z0-9]{5,9}|(?:ca-)?pub-\\d{16})\\b|[?&]id=(G-[A-Z0-9]{8,12})\\b");
 
+    /* Headers that hold addresses, or lists of hosts */
+    private static final List<String> HEADERS = List.of("Content-Security-Policy", "Content-Security-Policy-Report-Only",
+            "Access-Control-Allow-Origin", "Link", "Alt-Svc", "Content-Location", "X-Frame-Options", "Report-To",
+            "Reporting-Endpoints", "SourceMap");
+    private static final Pattern HOST = Pattern.compile("(?i)(?:[a-z][a-z0-9+.-]*:)?(?://)?(?:\\*\\.)?"
+            + "((?:[a-z0-9_-]{1,63}\\.){1,20}[a-z][a-z0-9-]{1,62})\\.?(?::[\\d*]{1,5})?(?:[/?#].*)?", Pattern.DOTALL);
+    private static final int MAX_WORDS = 1000;
+
+    private static void headers(Context c, Response r) {
+        for (String name : HEADERS) {
+            for (String value : r.headers(name)) {
+                // Of a Link, the address alone: its other parts name standards
+                final String v = name.equals("Link") ? value.replaceAll(">[^<]*", " ")
+                        : value.replaceAll("(?i)'(?:sha\\d{3}|nonce)-[^']*'", " ");
+                final String[] words = v.split(name.equals("Alt-Svc") ? "[\\s;,\"'<>()=]+" : "[\\s;,\"'<>()]+", MAX_WORDS);
+                for (String w : words) {
+                    final Matcher m = HOST.matcher(w);
+                    if (w.length() < 2000 && m.matches() && !c.site().isOwnHost(m.group(1)) && Site.isClearnetHost(m.group(1))) {
+                        c.find("web.clearnet-header", Severity.MEDIUM, "A header names a clearnet host", r.url(),
+                                name + ": " + m.group(1),
+                                "Take it out of the header on the onion service.  If the host is yours, it ties the two"
+                                        + " sites together.");
+                    }
+                }
+            }
+        }
+    }
+
     @Override
     public void run(Context c) {
         final Site site = c.site();
@@ -29,14 +60,18 @@ public final class Clearnet implements Check {
             }
         }
         for (Response r : site.responses()) {
-            if (r.isRedirect()) {
-                final java.net.URI to = Links.location(r);
-                if (to != null && site.isClearnet(to)) {
+            final List<URI> next = new ArrayList<>(Links.refreshes(r));
+            if (Links.location(r) != null) {
+                next.add(Links.location(r));
+            }
+            for (URI to : next) {
+                if (site.isClearnet(to)) {
                     c.find("web.clearnet-redirect", Severity.MEDIUM, "The site redirects to the clearnet", r.url(),
                             Hosts.of(to), "Unless this is meant, give the application the onion address as its base"
                                     + " URL.  A redirect to a clearnet name is how many sites give their server away.");
                 }
             }
+            headers(c, r);
             for (String cookie : r.headers("Set-Cookie")) {
                 final Matcher m = COOKIE_DOMAIN.matcher(cookie);
                 if (m.find() && !site.isOwnHost(m.group(1)) && Site.isClearnetHost(m.group(1))) {

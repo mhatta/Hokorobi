@@ -128,6 +128,7 @@ public final class ChutneyCheck {
             final Report m = Main.scanOnion(tor, Arguments.parse(
                     new String[] {"scan", "--ports", "22,25", "--key-dir", mailOnly.toString()}, data), ownership);
             System.out.println(TextReport.of(m));
+            check("the report tells of the directory", m.notChecked().toString().contains("--key-dir"));
             check("but with its directory", m.isComplete() && places(m, "port.banner-host-name").equals(List.of("port 25")));
             tor.close();
             bridge(nodes, data, other, mailOnly, ownership);

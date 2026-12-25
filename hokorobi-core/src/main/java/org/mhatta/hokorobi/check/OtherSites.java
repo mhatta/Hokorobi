@@ -10,6 +10,7 @@ import org.mhatta.hokorobi.Context;
 import org.mhatta.hokorobi.Hosts;
 import org.mhatta.hokorobi.Links;
 import org.mhatta.hokorobi.Severity;
+import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.http.Response;
 
 /**
@@ -52,7 +53,9 @@ public final class OtherSites implements Check {
         }
         // The title: the rest of a page may change from one request to the next
         if (other.status() == 200 && own.status() == 200 && other.isHtml()
-                && !Arrays.equals(own.body(), other.body())) {
+                && !Arrays.equals(own.body(), other.body())
+                // Half a title may hold half a name that the report should blank
+                && !(other.truncated() && !Text.lower(other.text()).contains("</title"))) {
             final String a = Jsoup.parse(own.text()).title();
             final String b = Jsoup.parse(other.text()).title();
             if (!a.equals(b)) {

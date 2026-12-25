@@ -63,7 +63,11 @@ public final class Main {
                     out.print(a.json ? JsonReport.of(r, a.known) : TextReport.of(r, a.known));
                     out.flush();
                     if (a.save != null) {
-                        save(a.save, JsonReport.of(r, a.known));
+                        try {
+                            save(a.save, JsonReport.of(r, a.known));
+                        } catch (IOException e) {
+                            throw new IOException("the report could not be saved to " + a.save + " (" + e.getClass().getSimpleName() + ")", e);
+                        }
                     }
                     return status(r, a);
                 }
@@ -218,6 +222,7 @@ public final class Main {
         }
         if (a.keyDir) {
             progress("the service's directory was read in place of the token");
+            r.notChecked("who runs the service: --key-dir was taken for it, not a token");
         } else if (a.withoutToken) {
             progress("scanning without a token: only for a service you run, or whose operator agreed");
             r.notChecked("who runs the service: scanned without a token");
