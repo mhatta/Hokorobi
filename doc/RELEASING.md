@@ -2,7 +2,7 @@
 
 A release is a signed tag and, on GitHub, `hokorobi-VERSION.zip` with
 `SHA256SUMS` and its signature.  Nothing goes to Maven Central.  The examples
-are for 0.2.0.
+are for 0.3.0.
 
 Make a release only when all three hold:
 
@@ -49,7 +49,7 @@ Make a release only when all three hold:
    ```sh
    grep -n "version = \|orchidVersion = \|jsoupVersion = " build.gradle
    head -5 CHANGELOG.md
-   git commit -am "Release 0.2.0"
+   git commit -am "Release 0.3.0"
    ```
 
 3. **CI.**  It runs on pushes to `master`, not on tags: push first, and tag
@@ -68,11 +68,11 @@ Make a release only when all three hold:
    git clone git@github.com:mhatta/hokorobi.git /tmp/hokorobi-release
    cd /tmp/hokorobi-release
    ./gradlew build :hokorobi-tor:distZip
-   unzip -l hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
+   unzip -l hokorobi-tor/build/distributions/hokorobi-0.3.0.zip
    ```
 
-   It holds `bin/`, five jars in `lib/` (`hokorobi-core`, `hokorobi-tor`,
-   `orchid`, `orchid-pow`, `jsoup`), and the README, changelog and licences.
+   It holds `bin/`, six jars in `lib/` (`hokorobi-core`, `hokorobi-audit`,
+   `hokorobi-tor`, `orchid`, `orchid-pow`, `jsoup`), and the README, changelog and licences.
 
 5. **Live test**, below.
 
@@ -88,21 +88,22 @@ that will be published.  `tools/live-test.sh` does all of the table below:
 echo youraddress.onion > /tmp/address
 tools/live-test.sh --address-file /tmp/address --webroot server:/var/www/site --sudo \
     --access-log /var/log/apache2/access.log --secrets-file secrets --bridges-file bridges \
-    hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
+    hokorobi-tor/build/distributions/hokorobi-0.3.0.zip
 ```
 
 Without `server:` the site is on this machine.  `--sudo` is needed only if you
 may not write to the directory yourself; over ssh, sudo must not ask for a
 password.  The script puts the token and two harmless files on the site and
-deletes them at the end.  It must end in "0 failed, 0 left out"; read what it
+deletes them at the end.  It must end in "0 failed"; what is left out has to be known from
+elsewhere, such as the test network for a server that keeps no log.  Read what it
 prints under "See whether you expect this".  `tools/live-test.sh --help` tells
 the rest.
 
 By hand, it is this:
 
 ```sh
-unzip -d /tmp/hokorobi-live hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
-cd /tmp/hokorobi-live/hokorobi-0.2.0
+unzip -d /tmp/hokorobi-live hokorobi-tor/build/distributions/hokorobi-0.3.0.zip
+cd /tmp/hokorobi-live/hokorobi-0.3.0
 bin/hokorobi --version
 ```
 
@@ -119,6 +120,7 @@ bin/hokorobi --version
 | 9 | `scan --baseline t.json --save t.json` twice | the second report says that nothing new was found, exit status 0 |
 | 10 | `scan --bridges-file FILE` with a bridge of your own or from bridges.torproject.org | a report |
 | 11 | `scan --secrets-file FILE` with the server's IP address and host name in it | a report in which neither can be found |
+| 12 | on the server: `sudo bin/hokorobi audit` | a report; what it finds is true.  "Not checked" names nothing that could not be read |
 
 Note the date, the tor version of the service and anything odd in the notes
 of the release.
@@ -128,12 +130,12 @@ of the release.
 ```sh
 cd /tmp/hokorobi-release
 test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/master | cut -f1)" && echo same
-git tag -s v0.2.0 -m "Hokorobi 0.2.0"
-git tag -v v0.2.0
-git push origin v0.2.0
+git tag -s v0.3.0 -m "Hokorobi 0.3.0"
+git tag -v v0.3.0
+git push origin v0.3.0
 
 cd hokorobi-tor/build/distributions
-sha256sum hokorobi-0.2.0.zip > SHA256SUMS
+sha256sum hokorobi-0.3.0.zip > SHA256SUMS
 gpg --local-user 643CD2E8DDCB00F8F158121BDDAE12626E141035 --armor --detach-sign SHA256SUMS
 ```
 
@@ -143,9 +145,9 @@ changes, change it there too, in a commit that the old key signs.  The clone doe
 asks who you are, set `user.name`, `user.email` and `user.signingkey` in it.  Then write the notes from the changelog and publish:
 
 ```sh
-gh release create v0.2.0 --repo mhatta/hokorobi --verify-tag \
-    --title "Hokorobi 0.2.0" --notes-file NOTES.md \
-    hokorobi-0.2.0.zip SHA256SUMS SHA256SUMS.asc
+gh release create v0.3.0 --repo mhatta/hokorobi --verify-tag \
+    --title "Hokorobi 0.3.0" --notes-file NOTES.md \
+    hokorobi-0.3.0.zip SHA256SUMS SHA256SUMS.asc
 ```
 
 Add `--prerelease` as long as Hokorobi is experimental, if it should not be
@@ -168,7 +170,7 @@ shown as the latest stable release.
 
 Never move or reuse a published tag.  Say what is wrong at the top of the
 release's notes, mark the release as a pre-release, and publish the next patch
-version (0.2.1).
+version (0.3.1).
 
 ## Reproducible builds
 
@@ -177,9 +179,9 @@ JDK version (17):
 
 ```sh
 git clone https://github.com/mhatta/hokorobi && cd hokorobi
-git checkout v0.2.0
+git checkout v0.3.0
 ./gradlew :hokorobi-tor:distZip
-sha256sum hokorobi-tor/build/distributions/hokorobi-0.2.0.zip
+sha256sum hokorobi-tor/build/distributions/hokorobi-0.3.0.zip
 ```
 
 This does not hold for 0.1.0, whose archives were compressed: the result

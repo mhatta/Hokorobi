@@ -142,6 +142,30 @@ public class ArgumentsTest {
     }
 
     @Test
+    public void anAuditTakesItsOwnOptionsAndNoAddress() throws Exception {
+        final Arguments a = Arguments.parse(new String[] {"audit", "--torrc", "/a", "--torrc", "/b", "--service-ports", "80,8080", "--search", "/c",
+            "--format", "json", "--fail-on", "high"}, DIR);
+        assertEquals(java.util.List.of("/a", "/b"), a.audit.torrc());
+        assertEquals(java.util.List.of(80, 8080), a.audit.servicePorts());
+        assertEquals("audit of this server", a.name());
+        refused("audit", ONION);
+        refused("audit", "--without-token");
+        refused("audit", "--torrc", "relative");
+        refused("audit", "--root", "/nonexistent");
+        refused("scan", "--torrc", "/a", ONION);
+        // A report on something else is nothing to compare with
+        final Path file = Files.createTempFile("hokorobi", ".json");
+        try {
+            Main.save(file, JsonReport.of(new Report(ONION)));
+            refused("audit", "--baseline", file.toString());
+            Main.save(file, JsonReport.of(new Report("audit of this server")));
+            Arguments.parse(new String[] {"audit", "--baseline", file.toString()}, DIR);
+        } finally {
+            Files.delete(file);
+        }
+    }
+
+    @Test
     public void helpAndVersionNeedNoAddress() throws Exception {
         assertEquals(Arguments.Command.HELP, Arguments.parse(new String[0], DIR).command);
         assertEquals(Arguments.Command.HELP, Arguments.parse(new String[] {"scan", "--help"}, DIR).command);

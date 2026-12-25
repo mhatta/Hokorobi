@@ -23,8 +23,10 @@ final class DescriptorCheck {
         }
         if (!info.hasProofOfWork()) {
             report.add(new Finding("tor.no-pow", Severity.INFO, "The service does not offer proof of work", host, "",
-                    "HiddenServicePoWDefensesEnabled 1 helps it to stay up under a denial of service attack (tor 0.4.8 and"
-                            + " later, built with the GPL modules)."));
+                    "Your choice.  HiddenServicePoWDefensesEnabled 1 helps the service to stay up under a denial of service"
+                            + " attack (tor 0.4.8 and later, built with the GPL modules).  But then everyone can follow how"
+                            + " hard its puzzle is during an attack, and whoever has records of the traffic of many servers"
+                            + " could find the one that fits (arxiv.org/abs/2610.15198)."));
         }
     }
 }

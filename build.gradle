@@ -1,6 +1,7 @@
 // Hokorobi: looks for mistakes that give away who or where an onion service is.
 //
 //   hokorobi-core  the checks; knows nothing of Tor
+//   hokorobi-audit the look at the server from the inside; no network
 //   hokorobi-tor   the way to onion services (Orchid) and the command line
 
 ext {
@@ -12,7 +13,7 @@ subprojects {
     apply plugin: 'java-library'
 
     group = 'org.mhatta'
-    version = '0.2.0'
+    version = '0.3.0'
 
     java {
         toolchain {

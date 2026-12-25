@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation project(':hokorobi-core')
+    implementation project(':hokorobi-audit')
     implementation "org.mhatta:orchid:${orchidVersion}"
     // Solves the puzzle of services under attack.  LGPL-3.0: a jar of its
     // own, found when it is there; Hokorobi works without it.

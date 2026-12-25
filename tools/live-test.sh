@@ -19,6 +19,9 @@
 #   .well-known/hokorobi.txt   the token
 #   .env, adminer.php          harmless copies of a mistake
 #
+# If the site's machine has Java 17 or later, the audit runs there too, from a
+# directory in /tmp that is deleted afterwards.  With --sudo it can read all.
+#
 # Needs unzip, python3 and openssl.  Takes about half an hour.
 # Exit status: 0 all passed, 1 something failed, 2 not started or given up,
 # 3 something was left out.
@@ -76,6 +79,7 @@ case $host in -*|*[!A-Za-z0-9.@_-]*) die "not a host for ssh: $host" ;; esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/hokorobi-live.XXXXXX") || exit 2
 created=
 server_pid=
+audit_dir=
 
 # Runs a command on the machine of the site
 on_site() {
@@ -98,11 +102,16 @@ remove_all() {
     done
     created=
 }
+remove_audit() {
+    [ -z "$audit_dir" ] || on_site "rm -rf $audit_dir" || { echo "live-test: STILL ON THE SERVER, delete it: $audit_dir" >&2; return 1; }
+    audit_dir=
+}
 finish() {
     status=$?
     trap - EXIT HUP INT TERM
     [ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null
     remove_all
+    remove_audit
     [ -z "${made_dir:-}" ] || on_site "rmdir $webroot/.well-known" 2>/dev/null
     if [ -n "$keep" ]; then
         echo "The reports are in $work.  They hold the address."
@@ -178,6 +187,28 @@ else
     fail " 8 a server on this machine: exit status $got"
 fi
 kill $server_pid 2>/dev/null; server_pid=
+
+# 12: on the machine of the site
+java=$(on_site "java -version 2>&1" | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1)
+if [ "${java:-0}" -lt 17 ]; then
+    skip "12 the audit: no Java 17 or later on the site's machine"
+else
+    audit_dir=$(on_site "mktemp -d /tmp/hokorobi-audit.XXXXXX")
+    case $audit_dir in
+        /tmp/hokorobi-audit.*[!A-Za-z0-9]*|'') audit_dir=; die "no directory for the audit on the site's machine" ;;
+    esac
+    (cd "$work/zip" && tar cf - .) | on_site "tar xf - -C $audit_dir" || die "cannot copy the zip's contents to the site's machine"
+    on_site "$audit_dir/hokorobi-*/bin/hokorobi audit" > "$work/audit.out" 2> "$work/err"; got=$?
+    if [ $got -ne 2 ] && grep -q '^onion services: ' "$work/audit.out"; then
+        pass "12 the audit of the site's machine: exit status $got"
+        echo "      See whether you expect this:"
+        grep '^\[' "$work/audit.out" | mask
+        reasons audit
+    else
+        fail "12 the audit of the site's machine: exit status $got"
+    fi
+    remove_audit || fail "   the copy for the audit could not be deleted"
+fi
 
 # 2
 [ -z "$access_log" ] || before=$(on_site "wc -l < $access_log" | tr -d ' ')

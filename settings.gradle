@@ -1,6 +1,6 @@
 rootProject.name = 'hokorobi'
 
-include 'hokorobi-core', 'hokorobi-tor'
+include 'hokorobi-core', 'hokorobi-audit', 'hokorobi-tor'
 
 // Build against an Orchid checkout instead of a published release:
 //

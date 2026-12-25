@@ -25,6 +25,7 @@ import org.mhatta.hokorobi.Ownership;
 import org.mhatta.hokorobi.Report;
 import org.mhatta.hokorobi.Scanner;
 import org.mhatta.hokorobi.Severity;
+import org.mhatta.hokorobi.audit.Audit;
 import org.mhatta.hokorobi.http.HttpClient;
 import org.mhatta.hokorobi.report.JsonReport;
 import org.mhatta.hokorobi.report.TextReport;
@@ -58,8 +59,8 @@ public final class Main {
                 case HELP -> out.print(Arguments.USAGE);
                 case VERSION -> out.println("hokorobi " + version() + ", Orchid " + Tor.getVersion());
                 case TOKEN -> token(a, out);
-                case SCAN -> {
-                    final Report r = a.local != null ? scanLocal(a) : scanOnion(a);
+                case SCAN, AUDIT -> {
+                    final Report r = a.audit != null ? audit(a) : a.local != null ? scanLocal(a) : scanOnion(a);
                     out.print(a.json ? JsonReport.of(r, a.known) : TextReport.of(r, a.known));
                     out.flush();
                     if (a.save != null) {
@@ -136,6 +137,16 @@ public final class Main {
         System.err.println("  http://" + a.onion + Ownership.PATH);
         System.err.println("and delete it after the scan.");
         out.println(ownership(a).code(a.onion));
+    }
+
+    private static Report audit(Arguments a) throws NoScanException {
+        final Report r = new Report(a.name(), a.options.secrets());
+        try {
+            Audit.run(a.audit, r);
+        } catch (Audit.NoServiceException e) {
+            throw new NoScanException(e.getMessage());
+        }
+        return r;
     }
 
     private static Report scanLocal(Arguments a) throws IOException {

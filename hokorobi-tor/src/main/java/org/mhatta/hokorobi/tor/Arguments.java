@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,6 +20,7 @@ import org.mhatta.hokorobi.Known;
 import org.mhatta.hokorobi.Options;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Text;
+import org.mhatta.hokorobi.audit.Audit;
 
 /** The command line. */
 final class Arguments {
@@ -26,12 +28,14 @@ final class Arguments {
             Usage: hokorobi token ADDRESS.onion
                    hokorobi scan [options] ADDRESS.onion
                    hokorobi scan [options] http://127.0.0.1:PORT
+                   hokorobi audit [options]
                    hokorobi --version
 
             Looks for mistakes that give away who or where an onion service is.  For the
             services you run: "token" prints a file to put on the site, and "scan" checks
             for it before anything else.  A server on this machine is reached directly,
-            without Tor and without the file.
+            without Tor and without the file.  "audit" runs on the server, best as root, and
+            reads its settings: it finds what no visitor can see, and connects to nothing.
 
             The address
               --address-file FILE      read the address from a file, or with "-" from standard
@@ -54,6 +58,15 @@ final class Arguments {
               --max-files N            images and documents to read at most (20)
               --timeout SECONDS        for each connection and each answer (60)
               --max-minutes N          for the whole scan, without the start of Tor (60)
+
+            For the audit
+              --torrc FILE             tor's settings, if not in the usual place; may be repeated
+              --service-ports N,N,...  if tor runs on another machine: the ports of this one
+                                       that the service leads to
+              --search DIR             look for copies of the service's key here too; may be
+                                       repeated
+              --root DIR               audit a copy of a server's files under this directory
+              --secrets-file and the options for the report work as for a scan
 
             The report
               --format text|json       (text)
@@ -85,7 +98,11 @@ final class Arguments {
         }
     }
 
-    enum Command { HELP, VERSION, TOKEN, SCAN }
+    enum Command { HELP, VERSION, TOKEN, SCAN, AUDIT }
+
+    private static final Set<String> FOR_AUDIT_ONLY = Set.of("--torrc", "--service-ports", "--search", "--root");
+    private static final Set<String> FOR_AUDIT = Set.of("--torrc", "--service-ports", "--search", "--root", "--secrets-file", "--format",
+            "--save", "--baseline", "--accept-file", "--fail-on", "--allow-incomplete");
 
     /* "ADDR:descriptor:x25519:KEY", as in tor's ClientOnionAuthDir */
     private static final Pattern AUTH = Pattern.compile("([a-z2-7]{56}):descriptor:x25519:([A-Za-z2-7]{52})");
@@ -108,6 +125,8 @@ final class Arguments {
     List<String> bridges = List.of();
     Severity failOn = Severity.MEDIUM;
     Path dataDir;
+    /** For the audit. */
+    Audit.Settings audit;
 
     static Arguments parse(String[] args, Path defaultDataDir) throws UsageException {
         final Arguments a = new Arguments();
@@ -122,6 +141,7 @@ final class Arguments {
         a.command = switch (args[0]) {
             case "token" -> Command.TOKEN;
             case "scan" -> Command.SCAN;
+            case "audit" -> Command.AUDIT;
             default -> throw new UsageException("unknown command: " + args[0]);
         };
         final Options d = Options.defaults();
@@ -136,11 +156,21 @@ final class Arguments {
         List<String> secrets = d.secrets();
         Path authFile = null;
         String target = null;
+        Path root = Path.of("/");
+        final List<String> torrc = new ArrayList<>();
+        final List<String> search = new ArrayList<>();
+        List<Integer> servicePorts = List.of();
         for (int i = 1; i < args.length; i++) {
             final String o = args[i];
             if (!o.startsWith("--")) {
+                if (a.command == Command.AUDIT) {
+                    throw new UsageException("an audit takes no address: it looks at the machine that it runs on");
+                }
                 target = one(target, o);
                 continue;
+            }
+            if (a.command == Command.AUDIT ? !FOR_AUDIT.contains(o) : FOR_AUDIT_ONLY.contains(o)) {
+                throw new UsageException(o + " is no option for " + args[0]);
             }
             if (o.equals("--without-token")) {
                 a.withoutToken = true;
@@ -187,9 +217,25 @@ final class Arguments {
                         throw new UsageException("--fail-on is info, low, medium or high");
                     }
                 }
+                case "--torrc" -> torrc.add(absolute(o, v));
+                case "--search" -> search.add(absolute(o, v));
+                case "--service-ports" -> servicePorts = ports(v);
+                case "--root" -> {
+                    root = Path.of(v);
+                    if (!Files.isDirectory(root)) {
+                        throw new UsageException("no such directory: " + v);
+                    }
+                }
                 case "--data-dir" -> a.dataDir = Path.of(v);
                 default -> throw new UsageException("unknown option: " + o);
             }
+        }
+        if (a.command == Command.AUDIT) {
+            a.audit = new Audit.Settings(root, torrc, servicePorts, search);
+            a.options = new Options(pages, files, timeout, minutes, ports, secrets);
+            writable(a.save);
+            a.known = known(baseline, accepted, a.save, a.name());
+            return a;
         }
         if (keyDir != null) {
             target = keyDir(keyDir, target);
@@ -205,16 +251,25 @@ final class Arguments {
         if (a.keyDir && a.onion == null) {
             throw new UsageException("--key-dir is for an onion service");
         }
-        if (a.save != null) {
-            // Not only after an hour
-            final Path dir = a.save.toAbsolutePath().getParent();
-            if (dir == null || !Files.isDirectory(dir) || !Files.isWritable(dir) || Files.isDirectory(a.save)) {
-                throw new UsageException("cannot write a file at " + a.save);
-            }
-        }
+        writable(a.save);
         a.options = new Options(pages, files, timeout, minutes, ports, secrets);
         a.known = known(baseline, accepted, a.save, a.name());
         return a;
+    }
+
+    /* Asked before the scan, not only after an hour */
+    private static void writable(Path save) throws UsageException {
+        final Path dir = save == null ? null : save.toAbsolutePath().getParent();
+        if (save != null && (dir == null || !Files.isDirectory(dir) || !Files.isWritable(dir) || Files.isDirectory(save))) {
+            throw new UsageException("cannot write a file at " + save);
+        }
+    }
+
+    private static String absolute(String option, String v) throws UsageException {
+        if (!v.startsWith("/")) {
+            throw new UsageException(option + " needs a path that begins with /");
+        }
+        return v;
     }
 
     private static String one(String before, String target) throws UsageException {
@@ -226,6 +281,10 @@ final class Arguments {
 
     /** How a report names the target. */
     String name() {
+        if (audit != null) {
+            // Not its host name, which the report had better not show
+            return audit.root().equals(Path.of("/")) ? "audit of this server" : "audit of the files under " + audit.root();
+        }
         return onion != null ? onion : hostHeader == null ? local.toString() : local + " as " + hostHeader;
     }
 
@@ -313,7 +372,7 @@ final class Arguments {
             throw new UsageException(baseline + " is not a report that Hokorobi wrote as JSON: " + e.getMessage());
         }
         if (!target.equals(k.target())) {
-            throw new UsageException(baseline + " is a report on another address");
+            throw new UsageException(baseline + " is a report on something else");
         }
         return k;
     }

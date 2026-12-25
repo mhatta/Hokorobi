@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Looks at the server from the inside as well.
+
+New:
+
+- `hokorobi audit`, to be run on the server: reads the settings of tor and of
+  the servers behind the service, and finds what no visitor can see.  It
+  connects to nothing, runs no program and changes nothing.
+  - tor: single onion services, a relay on the same machine, who can read the
+    key, where `HiddenServicePort` leads.
+  - Whether the server behind the service answers on other addresses too.
+  - Apache, nginx, HAProxy: rules for local clients, which let in everyone who
+    comes over Tor; clearnet sites at the same port; paths served on all sites.
+  - PHP-FPM's status page, Grafana's `auth.proxy`.
+  - SSH: a host key that the machine also shows elsewhere.
+  - Ways out past Tor: open connections, proxies to other hosts, mail, OCSP
+    stapling, and whether a firewall is in the way.
+  - Copies of the service's key on the site, in backups and in git repositories.
+- `tools/live-test.sh` runs the audit on the site's machine if that has Java.
+
+Changed:
+
+- `tor.no-pow` no longer advises to turn proof of work on without telling the
+  other side: how hard the puzzle is can be watched by everyone, and could help
+  to find the server during an attack.
+
 ## 0.2.0 (2026-12-25)
 
 Repairs what a security audit of 0.1.0 found, and compares a scan with the one

@@ -9,7 +9,7 @@ version 3 onion services, and shares no code with it.
 Hokorobi is written in Java and reaches the Tor network through
 [Orchid](https://github.com/mhatta/Orchid): there is no `tor` to install.
 
-**Status: experimental (0.2.0).**  Expect false alarms and gaps.
+**Status: experimental (0.3.0).**  Expect false alarms and gaps.
 
 ## It is for the services you run
 
@@ -23,6 +23,7 @@ Hokorobi is written in Java and reaches the Tor network through
   (`/logout`, `?action=delete`, ...) are left alone, and the report says so.
 - It connects to the service and nowhere else, whatever the pages link to.  The
   way there leads over Tor, and over your bridge if you name one.
+- The audit runs on your own server, reads files, and connects to nothing.
 - It does not compare sites with each other or keep what it finds.
 - Reports say where a key, a position or a name is shown, but do not repeat it.
   The strings of `--secrets-file` and the values in the query of a URL
@@ -118,7 +119,37 @@ user that tor runs as, on Debian for example:
 sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
 ```
 
+### On the server itself
+
+```
+sudo bin/hokorobi audit
+```
+
+A scan sees what a visitor sees.  The audit reads the settings of tor, the web
+server and others on the server, and finds what is behind a mistake, or what is
+one only from inside.  It follows the way from `HiddenServicePort` to the web
+server and what is behind it, and leaves out sites that visitors of the
+service cannot get to.
+
+It only reads, runs no other program and opens no connection.  The service's own
+secret key is never opened.  As another user than root it cannot see all, says
+so, and the exit status is 3 rather than 0.
+
+- If tor runs on another machine, name the ports of this one that the service
+  leads to: `--service-ports 8080`.
+- `--torrc FILE` if tor's settings are not in the usual place, `--search DIR` to
+  look for copies of the key there too.
+- `--root DIR` audits a copy of a server's files, such as the image of a
+  container.
+- The options for the report are those of a scan: `--baseline` and `--save` work
+  from cron here too.
+
+The report names files, users and directories of the server.  It does not name
+the onion address, but treat it as something to keep to yourself.
+
 ## What it looks for
+
+### Scan
 
 | Finding | |
 |---|---|
@@ -141,6 +172,26 @@ sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
 | `tls.certificate-names` | clearnet names in the certificate of port 443 |
 | `port.open`, `port.server-down`, `port.banner-host-name` | other ports of the service |
 
+### Audit
+
+| Finding | |
+|---|---|
+| `torrc.single-onion` | the service is not anonymous |
+| `torrc.relay` | a relay, whose address is public, on the same machine |
+| `torrc.key-permissions` | other users can read the service's key |
+| `torrc.port-target` | the way from tor to the server leaves the machine |
+| `torrc.no-vanguards` | for information |
+| `listen.public` | the server behind the service answers on other addresses too |
+| `apache.local-access`, `nginx.local-access`, `haproxy.local-access` | rules such as `Require local` or `allow 127.0.0.1`, which let every visitor in |
+| `apache.shared-port`, `nginx.shared-port` | clearnet sites that visitors of the service can ask for |
+| `apache.global-alias` | paths that are served on all sites |
+| `haproxy.stats`, `php.status-path`, `grafana.auth-proxy`, `grafana.anonymous` | pages of these programs |
+| `ssh.shared-host-key` | SSH over the service shows the host key that the machine shows elsewhere |
+| `key.copy` | copies of a service's key on the site, in backups, in git repositories |
+| `outbound.connection` | connections past Tor that are open at the moment |
+| `outbound.proxy`, `outbound.stapling`, `outbound.mail` | settings that make the server connect past Tor |
+| `outbound.no-firewall` | nothing keeps programs from connecting past Tor |
+
 ## What it does not do
 
 - **It cannot show that a service is anonymous.**  It looks for known
@@ -150,8 +201,13 @@ sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
 - Metadata in video and office files is not looked at.
 - SSH host keys are not read, only the version.
 - Web servers are looked for at ports 80 and 443 only.
-- Settings on the server that no visitor can see (torrc, the web server's
-  configuration) are not checked yet; that comes next.
+- The audit knows tor, Apache, nginx, HAProxy, PHP-FPM, Grafana, OpenSSH,
+  Postfix, Exim and msmtp, in the places where Debian and most others keep
+  their settings.  It does not know Arti, Caddy, lighttpd, or your own
+  application, which may also take visitors for local ones.  It cannot see into
+  containers: run it inside.
+- The audit sees the connections of one moment, not DNS, and firewall rules only
+  in the usual files.
 - I2P is planned (a transport of its own, and a router plugin that also
   checks the settings of the tunnels), and not there yet.
 
@@ -159,6 +215,7 @@ sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
 
 - `hokorobi-core`: the checks.  Knows nothing of Tor; a `Transport` is the way
   to one target.
+- `hokorobi-audit`: the look at a server from the inside.  No network.
 - `hokorobi-tor`: the way to onion services, and the command.
 
 ## Tests
