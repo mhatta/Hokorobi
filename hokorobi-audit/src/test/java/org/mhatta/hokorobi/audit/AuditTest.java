@@ -80,6 +80,11 @@ public class AuditTest {
         file("/proc/net/tcp", b.toString());
     }
 
+    /* Someone else than who runs the tests: who owns the key counts as tor's user */
+    private int other() throws IOException {
+        return Files.getAttribute(root, "unix:uid").equals(4001) ? 4002 : 4001;
+    }
+
     private Report audit(Integer... servicePorts) {
         final Report r = new Report("test");
         try {
@@ -353,7 +358,7 @@ public class AuditTest {
                 "0100007F:9C41 01 33 0100007F:0CEA",  // the web server and its database
                 "0501A8C0:9C42 01 33 0601A8C0:0CEA"); // the same, in the local network
         expect(NONE);
-        sockets("0100007F:1F90 0A 33", "0501A8C0:9C40 01 33 057100CB:01BB", "0501A8C0:9C41 02 1000 057100CB:0050");
+        sockets("0100007F:1F90 0A 33", "0501A8C0:9C40 01 33 057100CB:01BB", "0501A8C0:9C41 02 " + other() + " 057100CB:0050");
         expect("LOW outbound.connection, MEDIUM outbound.connection");
         assertFalse(TextReport.of(audit()).contains("203.0.113"));
     }
@@ -484,9 +489,9 @@ public class AuditTest {
         file("/proc/1/cmdline", "init\0");
         file("/proc/50/cmdline", "/usr/sbin/apache2\0-k\0start\0");
         file("/proc/60/cmdline", "tor\0-f\0/home/me/torrc\0");
-        file("/proc/60/status", "Uid:\t1000\t1000\t1000\t1000\n");
+        file("/proc/60/status", "Uid:" + ("\t" + other()).repeat(4) + "\n");
         file("/home/me/torrc", "ORPort 9001\n");
-        sockets("0100007F:1F90 0A 33", "0501A8C0:9C41 01 1000 057100CB:0050");
+        sockets("0100007F:1F90 0A 33", "0501A8C0:9C41 01 " + other() + " 057100CB:0050");
         final Report r = audit();
         assertEquals("LOW outbound.connection", ids(r));
         assertTrue(TextReport.of(r).contains("reads /home/me/torrc"));
