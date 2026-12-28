@@ -11,6 +11,8 @@
 #                         a scan without a token asks for nothing else
 #   --secrets-file FILE   the server's IP address, host name and the like, one a line
 #   --bridges-file FILE   a bridge that works; without it, bridges are not tested
+#   --clearnet NAME       a clearnet site of yours to compare the service with ...
+#   --clearnet-webroot [HOST:]DIR   ... and the directory that it serves as "/"
 #   --keep                keep the reports, and say where they are
 #
 # It puts three small files on the site for some minutes, and never touches a
@@ -36,7 +38,7 @@ die() {
     exit 2
 }
 
-address_file='' webroot='' host='' sudo='' access_log='' secrets='' bridges='' keep='' zip=''
+address_file='' webroot='' host='' clearnet='' clearnet_webroot='' sudo='' access_log='' secrets='' bridges='' keep='' zip=''
 while [ $# -gt 0 ]; do
     case $1 in
         --help|-h) usage; exit 0 ;;
@@ -51,6 +53,8 @@ while [ $# -gt 0 ]; do
         --access-log) access_log=$2 ;;
         --secrets-file) secrets=$2 ;;
         --bridges-file) bridges=$2 ;;
+        --clearnet) clearnet=$2 ;;
+        --clearnet-webroot) clearnet_webroot=$2 ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
     shift 2
@@ -70,16 +74,31 @@ case $webroot in
     *) die "--webroot is [HOST:]/an/absolute/path" ;;
 esac
 webroot=${webroot%/}
+clearnet_host='' clearnet_dir=''
+if [ -n "$clearnet$clearnet_webroot" ]; then
+    if [ -z "$clearnet" ] || [ -z "$clearnet_webroot" ]; then
+        die "--clearnet and --clearnet-webroot belong together"
+    fi
+    case $clearnet_webroot in
+        /*) clearnet_dir=$clearnet_webroot ;;
+        *:/*) clearnet_host=${clearnet_webroot%%:*}; clearnet_dir=${clearnet_webroot#*:} ;;
+        *) die "--clearnet-webroot is [HOST:]/an/absolute/path" ;;
+    esac
+    clearnet_dir=${clearnet_dir%/}
+fi
 # They become part of a command line on the server
-for p in "$webroot" "$access_log"; do
+for p in "$webroot" "$access_log" "$clearnet_dir"; do
     case $p in *[!A-Za-z0-9._/-]*) die "only letters, digits and . _ - / in paths on the server: $p" ;; esac
 done
-case $host in -*|*[!A-Za-z0-9.@_-]*) die "not a host for ssh: $host" ;; esac
+for h in "$host" "$clearnet_host"; do
+    case $h in -*|*[!A-Za-z0-9.@_-]*) die "not a host for ssh: $h" ;; esac
+done
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/hokorobi-live.XXXXXX") || exit 2
 created=
 server_pid=
 audit_dir=
+clearnet_token='' clearnet_made=''
 
 # Runs a command on the machine of the site
 on_site() {
@@ -102,6 +121,21 @@ remove_all() {
     done
     created=
 }
+on_clearnet() {
+    if [ -n "$clearnet_host" ]; then
+        # shellcheck disable=SC2029
+        ssh "$clearnet_host" "${sudo:+sudo -n }sh -c '$1'"
+    else
+        ${sudo:+sudo} sh -c "$1"
+    fi
+}
+remove_clearnet() {
+    [ -z "$clearnet_token" ] || on_clearnet "rm -f $clearnet_dir/.well-known/hokorobi.txt" \
+        || { echo "live-test: STILL ON THE SITE, delete it: $clearnet_dir/.well-known/hokorobi.txt" >&2; return 1; }
+    # Only if this script made it, and nothing else is in it
+    [ -z "$clearnet_made" ] || on_clearnet "rmdir $clearnet_dir/.well-known" 2>/dev/null
+    clearnet_token='' clearnet_made=''
+}
 remove_audit() {
     # Only ever a name that this script made, and only if it made the directory
     [ -z "$audit_dir" ] || on_site "rm -rf $audit_dir" || { echo "live-test: STILL ON THE SERVER, delete it: $audit_dir" >&2; return 1; }
@@ -112,6 +146,7 @@ finish() {
     trap - EXIT HUP INT TERM
     [ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null
     remove_all
+    remove_clearnet
     remove_audit
     [ -z "${made_dir:-}" ] || on_site "rmdir $webroot/.well-known" 2>/dev/null
     if [ -n "$keep" ]; then
@@ -280,6 +315,44 @@ if [ -s "$work/last.json" ]; then
 else
     fail " 9 there is no report to compare with"
 fi
+
+# 13, with a server on this machine, and with a clearnet site if there is one
+compare() {
+    name=$1; shift
+    echo "      ... $name, since $(date +%H:%M:%S)"
+    # shellcheck disable=SC2086
+    "$bin" compare --data-dir "$work/data" --address-file "$address_file" $short "$@" > "$work/$name.out" 2> "$work/err"
+    got=$?
+    cp "$work/err" "$work/$name.err"
+    case $got in
+        0|1|3) pass "13 a comparison ($name): exit status $got"
+            echo "      See whether you expect this:"
+            grep '^\[' "$work/$name.out" | mask
+            reasons "$name" ;;
+        *) fail "13 a comparison ($name): exit status $got" ;;
+    esac
+}
+python3 -u -m http.server --bind 127.0.0.1 --directory "$work/www" 0 > "$work/www.log" 2>&1 &
+server_pid=$!
+sleep 3
+port=$(sed -n 's/.* port \([0-9]*\) .*/\1/p' "$work/www.log" | head -1)
+short='--max-pages 5 --max-files 2'
+compare compare-local "http://127.0.0.1:$port"
+kill $server_pid 2>/dev/null; server_pid=
+if [ -n "$clearnet" ]; then
+    "$bin" token --data-dir "$work/data" "$clearnet" > "$work/token2" 2> "$work/err" || die "no token for $clearnet: $(cat "$work/err")"
+    on_clearnet "test -d $clearnet_dir/.well-known" || { on_clearnet "umask 022; mkdir $clearnet_dir/.well-known" && clearnet_made=1; }
+    if on_clearnet "test ! -e $clearnet_dir/.well-known/hokorobi.txt" \
+            && clearnet_token=1 && on_clearnet "set -C; umask 022; cat > $clearnet_dir/.well-known/hokorobi.txt" < "$work/token2"; then
+        compare compare-clearnet "$clearnet"
+    else
+        fail "13 cannot put the token on $clearnet"
+    fi
+    remove_clearnet || fail "   the token could not be removed from $clearnet"
+else
+    skip "13 with a clearnet site: no --clearnet"
+fi
+short='--max-pages 5 --max-files 2 --ports none'
 
 # 6
 # shellcheck disable=SC2086

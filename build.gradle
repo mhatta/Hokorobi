@@ -13,7 +13,7 @@ subprojects {
     apply plugin: 'java-library'
 
     group = 'org.mhatta'
-    version = '0.3.0'
+    version = '0.4.0'
 
     java {
         toolchain {

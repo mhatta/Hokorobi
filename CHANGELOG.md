@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+Tells what ties an onion service to another site of the same operator, and
+looks for more of the known leaks.
+
+New:
+
+- `hokorobi compare ADDRESS.onion www.example.org` reads two sites that both
+  have their token and tells what they have in common: certificates, SSH host
+  keys, icons, files and their times, passages, titles, contacts, IDs, unusual
+  headers, clocks that are wrong by the same time, and whether the server of the
+  one shows the other.  The clearnet site is reached over Tor.
+- A scan finds
+  - the name that a server puts into redirects when it is asked without a Host
+    header, and its port;
+  - clearnet addresses in `canonical` links, `robots.txt`, `sitemap.xml` and
+    other places that no page links to;
+  - WordPress's users, XML-RPC interface, address and time zone, and the last two
+    of MediaWiki;
+  - copies of settings and scripts, database dumps, archives, editors' settings,
+    logs and SSH keys that were left on the site;
+  - source maps, and paths that name a user;
+  - a wrong clock and the time zone, also in the header of gzip data;
+  - addresses in the cookies of BIG-IP load balancers;
+  - more pages for administrators;
+  - metadata in MP4, QuickTime, WebM, HEIC, AVIF, SVG, Office and OpenDocument
+    files;
+  - for information: mail addresses, PGP keys and addresses for payments;
+  - a certificate that the machine made with its own name.
+- The audit finds a control port of tor that asks for no password.
+
+Changed:
+
+- `outbound.connection` lists users, not every port that they are connected to:
+  a server with many connections had a report that was new every time.
+- A scan asks for some 60 more paths of each web server, and takes longer.
+
+Repaired:
+
+- A cookie domain of more than 253 characters was cut, and could show a part of
+  a string of `--secrets-file`.
+
 ## 0.3.0 (2026-12-28)
 
 Looks at the server from the inside as well.

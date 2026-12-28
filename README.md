@@ -14,7 +14,7 @@ version 3 onion services, and shares no code with it.
 Hokorobi is written in Java and reaches the Tor network through
 [Orchid](https://github.com/mhatta/Orchid): there is no `tor` to install.
 
-**Status: experimental (0.3.0).**  Expect false alarms and gaps.
+**Status: experimental (0.4.0).**  Expect false alarms and gaps.
 
 ## It is for the services you run
 
@@ -23,13 +23,15 @@ Hokorobi is written in Java and reaches the Tor network through
   Where you cannot put a file on the site, `--without-token` scans all the
   same.  Use it only for a service you run or whose operator agreed; the
   report notes it.
-- It only reads: GET requests, and the greetings of other ports.  It tries no
+- It only reads: GET requests, the greetings of other ports, and for a
+  comparison the host key of an SSH server, as `ssh-keyscan` does.  It tries no
   login and exploits nothing.  Links that look as if they changed something
   (`/logout`, `?action=delete`, ...) are left alone, and the report says so.
 - It connects to the service and nowhere else, whatever the pages link to.  The
   way there leads over Tor, and over your bridge if you name one.
 - The audit runs on your own server, reads files, and connects to nothing.
-- It does not compare sites with each other or keep what it finds.
+- It compares two sites only if both have the token, which shows that both are
+  yours: there is no way around it.  What it reads for that stays in memory.
 - Reports say where a key, a position or a name is shown, but do not repeat it.
   The strings of `--secrets-file` and the values in the query of a URL
   (`?session=...`, `;jsessionid=...`) are blanked in every line.
@@ -124,6 +126,27 @@ user that tor runs as, on Debian for example:
 sudo -H -u debian-tor hokorobi scan --key-dir /var/lib/tor/myservice
 ```
 
+### Together with a clearnet site of yours
+
+If you run a site under your name as well, a mistake is not needed to tie the
+two together: the same icon, SSH host key or sentence is enough for a search
+engine.
+
+```
+hokorobi token www.example.org > /var/www/clearnet/.well-known/hokorobi.txt
+hokorobi compare youraddress.onion www.example.org
+```
+
+Both sites need their token, each its own.  They are read one after the other,
+over circuits of their own, and put side by side on this machine.  The
+clearnet site is reached through an exit relay; if it refuses visitors from
+Tor, it cannot be compared.  The onion address is never sent to it, nor named to
+the exit: whether the clearnet server shows the onion site to those who ask for
+it is for the audit to find (`listen.public`).
+
+A server on this machine can take the place of either site.  If everyone may
+know that the two belong together, there is nothing here to repair.
+
 ### On the server itself
 
 ```
@@ -165,19 +188,38 @@ the onion address, but treat it as something to keep to yourself.
 | `own-secret` | something from `--secrets-file` |
 | `web.service-key` | the service's secret key can be downloaded |
 | `web.private-key` | PEM, OpenSSH, PGP and Bitcoin (WIF) private keys on pages |
-| `web.exposed-file`, `web.phpinfo` | `.git`, `.svn`, `.env`, `.htpasswd`, `.DS_Store`, `phpinfo()` |
+| `web.exposed-file`, `web.phpinfo` | `.git`, `.svn`, `.hg`, `.env`, `.htpasswd`, `.DS_Store`, copies of settings and scripts, dumps of databases, archives, editors' settings, logs, SSH keys, `phpinfo()` |
+| `web.source-map`, `web.local-path` | sources of scripts, and paths with a user name such as `/home/NAME/` |
 | `web.mod-status`, `web.nginx-status` | status pages, which take every visitor for a local one |
-| `web.admin-page` | Munin, AWStats, Webalizer, HAProxy, SmokePing, phpMyAdmin, phpPgAdmin, Adminer, PHP-FPM: often open to "local" clients only |
+| `web.admin-page` | Munin, AWStats, Webalizer, HAProxy, SmokePing, phpMyAdmin, phpPgAdmin, Adminer, PHP-FPM, Netdata, Prometheus, Spring Boot, Rails, Symfony, Go, lighttpd, Cacti: often open to "local" clients only |
 | `web.other-site` | another site of the server answers to an unknown Host header |
+| `web.redirect-name`, `web.redirect-port` | the server's own name or port in redirects, also when it is asked without a Host header |
+| `web.user-names`, `web.xmlrpc` | WordPress: the names of its users, and pingbacks, which make the server connect to any address |
 | `web.server-signature`, `web.stack-trace` | what error pages tell |
 | `web.directory-listing` | listed directories |
 | `web.clearnet-redirect`, `web.clearnet-resource`, `web.clearnet-header`, `web.cookie-domain`, `web.analytics-id` | ties to the clearnet: where pages lead by themselves, what they load, hosts in headers such as Content-Security-Policy |
-| `web.ip-address`, `web.private-address` | IPv4 and IPv6 addresses in headers and pages |
-| `web.image-metadata` | Exif and XMP in JPEG, PNG and WebP: position, serial numbers, names |
-| `web.document-metadata` | author, program and time zone in PDF |
+| `web.clearnet-name` | clearnet addresses that the site gives as its own: `canonical`, `og:url`, `robots.txt`, `sitemap.xml`, `security.txt`, Matrix, the Fediverse, WordPress and MediaWiki |
+| `web.ip-address`, `web.private-address`, `web.encoded-address` | IPv4 and IPv6 addresses in headers and pages, and in the cookies of a load balancer |
+| `web.clock`, `web.time-zone` | a clock that is wrong by more than 10 seconds; the time zone in pages, feeds, settings and compressed answers |
+| `web.mail-address`, `web.pgp-key`, `web.payment-address` | for information: what may be found elsewhere too |
+| `web.image-metadata` | Exif and XMP in JPEG, PNG, WebP, HEIC and AVIF: position, serial numbers, names; paths and authors in SVG |
+| `web.video-metadata` | position, device, author and time in MP4, QuickTime and WebM |
+| `web.document-metadata` | author, program and time zone in PDF, Word, Excel, PowerPoint and OpenDocument, and the images in the latter |
 | `web.software` | versions in headers |
-| `tls.certificate-names` | clearnet names in the certificate of port 443 |
+| `tls.certificate-names` | clearnet names, or the name of the machine, in the certificate of port 443 |
 | `port.open`, `port.server-down`, `port.banner-host-name` | other ports of the service |
+
+### Comparison
+
+| Finding | |
+|---|---|
+| `same.certificate`, `same.ssh-host-key` | the same certificate or key: servers are indexed by them |
+| `same.analytics-id`, `same.contact` | the same ID, mail address, PGP key or address for payments |
+| `same.favicon`, `same.file`, `same.file-time` | the same icon or file, and the same file with the same time |
+| `same.text`, `same.title`, `same.header` | the same passages, titles, or unusual headers |
+| `same.clock` | clocks that are wrong by the same time |
+| `same.host` | the server of the onion service shows the other site if asked for its name |
+| `same.link` | one site names the other |
 
 ### Audit
 
@@ -185,6 +227,7 @@ the onion address, but treat it as something to keep to yourself.
 |---|---|
 | `torrc.single-onion` | the service is not anonymous |
 | `torrc.relay` | a relay, whose address is public, on the same machine |
+| `torrc.control-port` | tor's control port asks for no password |
 | `torrc.key-permissions` | other users can read the service's key |
 | `torrc.port-target` | the way from tor to the server leaves the machine |
 | `torrc.no-vanguards` | for information |
@@ -195,7 +238,7 @@ the onion address, but treat it as something to keep to yourself.
 | `haproxy.stats`, `php.status-path`, `grafana.auth-proxy`, `grafana.anonymous` | pages of these programs |
 | `ssh.shared-host-key` | SSH over the service shows the host key that the machine shows elsewhere |
 | `key.copy` | copies of a service's key on the site, in backups, in git repositories |
-| `outbound.connection` | connections past Tor that are open at the moment |
+| `outbound.connection` | users whose programs have connections past Tor at the moment |
 | `outbound.proxy`, `outbound.stapling`, `outbound.mail` | settings that make the server connect past Tor |
 | `outbound.no-firewall` | nothing keeps programs from connecting past Tor |
 
@@ -205,8 +248,15 @@ the onion address, but treat it as something to keep to yourself.
   mistakes.  Attacks on the network itself (traffic confirmation, guard
   discovery) are out of its reach.
 - Pages behind a login, forms, and pages that JavaScript makes are not read.
-- Metadata in video and office files is not looked at.
-- SSH host keys are not read, only the version.
+- Metadata in audio files, Matroska tags of other kinds and the old formats of
+  Microsoft Office (`.doc`, `.xls`) is not looked at.
+- A scan reads only the version of an SSH server; its host key is read for a
+  comparison.
+- A comparison finds what is the same, not what is alike: images that were
+  scaled, texts that were changed, and the way someone writes are out of its
+  reach.  It does not check the certificate of the clearnet site, so an exit
+  relay could show it another one.
+- A server's clock is measured against that of this machine.
 - Web servers are looked for at ports 80 and 443 only.
 - The audit knows tor, Apache, nginx, HAProxy, PHP-FPM, Grafana, OpenSSH,
   Postfix, Exim and msmtp, in the places where Debian and most others keep
