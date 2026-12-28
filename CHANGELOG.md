@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-29)
 
 Tells what ties an onion service to another site of the same operator, and
 looks for more of the known leaks.
