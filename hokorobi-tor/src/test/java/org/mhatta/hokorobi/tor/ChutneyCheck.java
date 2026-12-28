@@ -63,6 +63,7 @@ public final class ChutneyCheck {
             config.setDataDirectory(data.resolve("tor").toFile());
             config.setEnforceDistinctSubnets(false); // every relay is on 127.0.0.1
             config.setTestingTorNetwork(true);
+            config.setClientRejectInternalAddress(false); // the clearnet site is on 127.0.0.1 too
             tor.start();
             tor.waitUntilReady(5 * 60 * 1000);
 
@@ -114,6 +115,28 @@ public final class ChutneyCheck {
             }
             check("a handshake that never ends was ended after " + (System.nanoTime() - drip) / 1_000_000_000L + " s: " + ended,
                     ended.contains("took too long"));
+
+            try (TestSite two = TestSite.careless(0, "127.0.0.1")) {
+                two.otherHost("127.0.0.1:" + two.port(), TestSite.answer("404 Not Found", "", new byte[0]));
+                final byte[] icon = "an icon of our own, which no other site has: drawn by hand, on a rainy day".getBytes(StandardCharsets.US_ASCII);
+                site.put("/favicon.ico", "Content-Type: image/x-icon\r\n", icon);
+                two.put("/favicon.ico", "Content-Type: image/x-icon\r\n", icon);
+                final Report both = Main.compare(tor, Arguments.parse(
+                        new String[] {"compare", onion, "http://127.0.0.1:" + two.port()}, data), ownership);
+                System.out.println(TextReport.of(both));
+                check("a comparison finds the icon, the ID and the pictures that both sites have", !places(both, "same.favicon").isEmpty()
+                        && !places(both, "same.analytics-id").isEmpty() && !places(both, "same.file").isEmpty());
+                // As a clearnet site, through an exit relay
+                final Transport exit = new ClearnetTransport(tor, "127.0.0.1");
+                check("an exit relay reaches a web server", new HttpClient(exit, two.port(), false, null, 60_000).get("/", 1000).status() == 200);
+                String closed = "";
+                try {
+                    exit.connect(TLS + 100, Transport.Channel.WEB, 15_000).close();
+                } catch (Transport.ConnectFailure e) {
+                    closed = e.kind() + ": " + e.getMessage();
+                }
+                check("and says of a closed port: " + closed, closed.startsWith("CLOSED"));
+            }
 
             final Path mailOnly = service(nodes, "mail_service");
             final String other = Files.readString(mailOnly.resolve("hostname")).strip();

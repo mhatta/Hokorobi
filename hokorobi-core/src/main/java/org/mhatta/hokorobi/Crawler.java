@@ -27,6 +27,8 @@ final class Crawler {
     /* Metadata is at the start of a JPEG or PNG image, and anywhere in WebP and PDF */
     static final int MAX_IMAGE = 256 * 1024;
     static final int MAX_DOCUMENT = 2 * 1024 * 1024;
+    /* That of a video is at its start or its end: Metadata asks for the latter */
+    static final int MAX_VIDEO = 256 * 1024;
     private static final int MAX_URL = 2000;
     private static final int MAX_LINKS_OF_PAGE = 20_000;
     private static final int MAX_LINK_CHARS_OF_PAGE = 2_000_000;
@@ -45,11 +47,12 @@ final class Crawler {
     private static final Pattern MAY_CHANGE_SOMETHING = Pattern.compile("(?i:" + VERBS + ").*|(?i:reset)(?:[-_.A-Z0-9].*)?"
             + "|.*(?:[-_.](?i:" + VERBS + ")|[a-z](?:Log[Oo]ut|Sign[Oo]ut|Delete|Remove|Destroy|Unsubscribe|Purge|Shutdown))(?:\\.\\w{1,5})?",
             Pattern.DOTALL);
-    private static final Pattern STATIC_FILE = Pattern.compile("(?i).*\\.(?:css|m?js|map|jpe?g|png|gif|svg|webp|ico|pdf|woff2?|ttf)");
+    private static final Pattern STATIC_FILE = Pattern.compile("(?i).*\\.(?:css|m?js|map|jpe?g|png|gif|svg|webp|avif|hei[cf]|ico|pdf|woff2?|ttf|mp4|webm|mov)");
     private static final Pattern CSS_URL =
             Pattern.compile("url\\(\\s*[\"']?([^\"')\\s]{1,2000})|@import\\s+[\"']([^\"']{1,2000})");
     private static final Pattern IMAGE = Pattern.compile("(?i)\\.(jpe?g|png)$");
-    private static final Pattern DOCUMENT = Pattern.compile("(?i)\\.(webp|pdf)$");
+    private static final Pattern VIDEO = Pattern.compile("(?i)\\.(mp4|m4v|m4a|mov|3gp|webm|mkv)$");
+    private static final Pattern DOCUMENT = Pattern.compile("(?i)\\.(webp|pdf|hei[cf]|avif|doc[xm]?|xls[xm]?|pp[ts][xm]?|od[tspg])$");
 
     private final Site site;
     private final Options options;
@@ -106,7 +109,7 @@ final class Crawler {
                     continue;
                 }
                 final String p = l.to().getPath();
-                (IMAGE.matcher(p).find() || DOCUMENT.matcher(p).find() ? files : pages).add(next);
+                (IMAGE.matcher(p).find() || DOCUMENT.matcher(p).find() || VIDEO.matcher(p).find() ? files : pages).add(next);
             }
             if (links.tooLong > 0) {
                 report.notChecked(r.url() + ": " + links.tooLong + " link(s) longer than " + MAX_URL + " characters");
@@ -120,8 +123,10 @@ final class Crawler {
         }
         while (!files.isEmpty() && filesRead < options.maxFiles() && !site.isFull()) {
             final String path = files.poll();
-            final boolean image = IMAGE.matcher(path.split("\\?", 2)[0]).find();
-            site.read(path, image ? MAX_IMAGE : MAX_DOCUMENT, image, report);
+            final String name = path.split("\\?", 2)[0];
+            final boolean image = IMAGE.matcher(name).find();
+            final boolean video = VIDEO.matcher(name).find();
+            site.read(path, image ? MAX_IMAGE : video ? MAX_VIDEO : MAX_DOCUMENT, image || video, report);
             filesRead++;
         }
         report.count("pages read", read);

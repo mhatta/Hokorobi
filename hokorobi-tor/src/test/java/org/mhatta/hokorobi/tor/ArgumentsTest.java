@@ -53,6 +53,45 @@ public class ArgumentsTest {
     }
 
     @Test
+    public void comparesTwoSitesOfOneOperator() throws Exception {
+        final Arguments a = Arguments.parse(new String[] {"compare", "https://WWW.example.org/", "--ports", "2222", ONION}, DIR);
+        assertEquals(ONION, a.onion);
+        assertEquals("www.example.org", a.other.clearnet);
+        assertEquals(ONION + " and www.example.org", a.name());
+        assertEquals("[2222]", a.sshPorts.toString());
+        assertEquals("[22]", Arguments.parse(new String[] {"compare", ONION, "www.example.org"}, DIR).sshPorts.toString());
+        assertEquals("www.example.org", Arguments.parse(new String[] {"token", "www.example.org"}, DIR).clearnet);
+        assertEquals("http://127.0.0.1:80", Arguments.parse(new String[] {"compare", ONION, "http://127.0.0.1:80"}, DIR).other.local.toString());
+
+        refused("compare");
+        refused("compare", ONION);
+        refused("compare", ONION, ONION);
+        refused("compare", ONION, "www.example.org", "example.org");
+        refused("compare", "www.example.org", "www.example.net");
+        refused("compare", "--without-token", ONION, "www.example.org");
+        for (String s : List.of("192.0.2.1", "server", "server.local", "nas.lan", "x.i2p", "http://www.example.org:8080/", "https://www.example.org/x",
+                "-x.example.org", "user@example.org", "maschqwtr4lqt2pj.onion", "http://127.1/", "[2001:db8::1]")) {
+            refused("compare", ONION, s);
+        }
+        final Path dir = Files.createTempDirectory("hokorobi");
+        try {
+            Files.writeString(dir.resolve("two"), ONION + "\nwww.example.org\n");
+            assertEquals("www.example.org", Arguments.parse(new String[] {"compare", "--address-file", dir.resolve("two").toString()}, DIR).other.clearnet);
+            refused("scan", "--address-file", dir.resolve("two").toString());
+            Files.writeString(dir.resolve("hostname"), ONION + "\n");
+            final Arguments k = Arguments.parse(new String[] {"compare", "--key-dir", dir.toString(), "www.example.org", ONION}, DIR);
+            assertEquals(true, k.keyDir);
+            assertEquals(false, k.other.keyDir);
+            refused("compare", "--key-dir", dir.toString(), "b".repeat(56) + ".onion", "www.example.org");
+            refused("compare", "--key-dir", dir.toString(), "http://127.0.0.1/", "www.example.org");
+        } finally {
+            Files.delete(dir.resolve("two"));
+            Files.delete(dir.resolve("hostname"));
+            Files.delete(dir);
+        }
+    }
+
+    @Test
     public void readsTheAddressFromAFileOrTheServicesDirectory() throws Exception {
         final Path dir = Files.createTempDirectory("hokorobi");
         final Path hostname = dir.resolve("hostname");

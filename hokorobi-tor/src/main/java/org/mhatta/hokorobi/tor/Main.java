@@ -20,11 +20,14 @@ import com.subgraph.orchid.TorClient;
 import com.subgraph.orchid.TorConfig;
 import com.subgraph.orchid.logging.Logger;
 
+import org.mhatta.hokorobi.Comparison;
 import org.mhatta.hokorobi.LoopbackTransport;
 import org.mhatta.hokorobi.Ownership;
 import org.mhatta.hokorobi.Report;
 import org.mhatta.hokorobi.Scanner;
 import org.mhatta.hokorobi.Severity;
+import org.mhatta.hokorobi.Traits;
+import org.mhatta.hokorobi.Transport;
 import org.mhatta.hokorobi.audit.Audit;
 import org.mhatta.hokorobi.http.HttpClient;
 import org.mhatta.hokorobi.report.JsonReport;
@@ -59,8 +62,8 @@ public final class Main {
                 case HELP -> out.print(Arguments.USAGE);
                 case VERSION -> out.println("hokorobi " + version() + ", Orchid " + Tor.getVersion());
                 case TOKEN -> token(a, out);
-                case SCAN, AUDIT -> {
-                    final Report r = a.audit != null ? audit(a) : a.local != null ? scanLocal(a) : scanOnion(a);
+                case SCAN, AUDIT, COMPARE -> {
+                    final Report r = a.audit != null ? audit(a) : a.other != null ? compare(a) : a.local != null ? scanLocal(a) : scanOnion(a);
                     out.print(a.json ? JsonReport.of(r, a.known) : TextReport.of(r, a.known));
                     out.flush();
                     if (a.save != null) {
@@ -130,13 +133,13 @@ public final class Main {
     }
 
     private static void token(Arguments a, PrintStream out) throws IOException {
-        if (a.onion == null) {
+        if (a.local != null) {
             throw new IOException("a server on this machine needs no token");
         }
         System.err.println("Put this line in a file that the site serves as");
-        System.err.println("  http://" + a.onion + Ownership.PATH);
-        System.err.println("and delete it after the scan.");
-        out.println(ownership(a).code(a.onion));
+        System.err.println("  " + (a.onion != null ? "http://" : "https://") + a.site() + Ownership.PATH);
+        System.err.println("and delete it after the " + (a.onion != null ? "scan." : "comparison."));
+        out.println(ownership(a).code(a.site()));
     }
 
     private static Report audit(Arguments a) throws NoScanException {
@@ -149,10 +152,59 @@ public final class Main {
         return r;
     }
 
+    /** Reads two sites, one after the other, and puts them side by side here. */
+    private static Report compare(Arguments a) throws NoScanException, IOException, InterruptedException {
+        if (a.local != null && a.other.local != null) {
+            return compare(null, a, null);
+        }
+        return withTor(a, tor -> compare(tor, a, ownership(a)));
+    }
+
+    /** With a Tor client that is ready, or none for servers on this machine. */
+    static Report compare(TorClient tor, Arguments a, Ownership ownership) throws NoScanException, IOException {
+        final Report r = new Report(a.name(), a.options.secrets());
+        final Traits one = traits(tor, a, a, ownership, r);
+        final Traits two = traits(tor, a.other, a, ownership, r);
+        progress("comparing");
+        Comparison.run(one, two, r);
+        return r;
+    }
+
+    private static Traits traits(TorClient tor, Arguments site, Arguments a, Ownership ownership, Report r) throws NoScanException, IOException {
+        final String name = site.site();
+        if (site.local != null) {
+            final Scanner s = new Scanner(new LoopbackTransport(site.local.getHost()), a.options, Main::progress);
+            return s.traits(List.of(s.web(port(site.local), site.local.getScheme().equals("https"), null)), List.of(), r);
+        }
+        final Transport t = site.onion != null ? new OrchidTransport(tor, site.onion) : new ClearnetTransport(tor, site.clearnet);
+        final Scanner s = new Scanner(t, a.options, Main::progress);
+        final List<HttpClient> webs;
+        progress("looking for the web server of " + name);
+        try {
+            webs = s.findWebs(r);
+        } catch (IOException e) {
+            throw new NoScanException(name + " could not be reached: " + e.getMessage());
+        }
+        if (webs.isEmpty()) {
+            throw new NoScanException(name + " has no web server at port 80 or 443" + (site.clearnet != null ? ", or it could not be reached over Tor" : ""));
+        }
+        if (site.keyDir) {
+            r.notChecked("who runs " + name + ": --key-dir was taken for it, not a token");
+        } else if (!s.isProven(webs, ownership)) {
+            throw new NoScanException(name + " has no valid token at " + Ownership.PATH + ": run \"hokorobi token " + name + "\" first."
+                    + "  A comparison is for sites that are both yours");
+        }
+        return s.traits(webs, a.sshPorts, r);
+    }
+
+    private static int port(URI u) {
+        return u.getPort() > 0 ? u.getPort() : u.getScheme().equals("https") ? 443 : 80;
+    }
+
     private static Report scanLocal(Arguments a) throws IOException {
         final URI u = a.local;
         final boolean tls = u.getScheme().equals("https");
-        final int port = u.getPort() > 0 ? u.getPort() : tls ? 443 : 80;
+        final int port = port(u);
         final LoopbackTransport t = new LoopbackTransport(u.getHost());
         final Report r = new Report(a.name(), a.options.secrets());
         r.notChecked("ports, and what Tor tells about the service: scan the onion address for those");
@@ -161,7 +213,15 @@ public final class Main {
         return r;
     }
 
+    private interface WithTor {
+        Report run(TorClient tor) throws NoScanException, IOException, InterruptedException;
+    }
+
     private static Report scanOnion(Arguments a) throws NoScanException, IOException, InterruptedException {
+        return withTor(a, tor -> scanOnion(tor, a, ownership(a)));
+    }
+
+    private static Report withTor(Arguments a, WithTor what) throws NoScanException, IOException, InterruptedException {
         Logger.setHandler(new StderrLog(a.verbose));
         final Path state = a.dataDir.resolve("tor");
         Files.createDirectories(state);
@@ -173,7 +233,7 @@ public final class Main {
             progress("connecting to Tor");
             tor.start();
             tor.waitUntilReady(BOOTSTRAP_MILLIS);
-            return scanOnion(tor, a, ownership(a));
+            return what.run(tor);
         } catch (TimeoutException e) {
             throw new NoScanException("Tor did not connect in time (" + tor.getBootstrapPercent() + "%)");
         } finally {

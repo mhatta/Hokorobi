@@ -29,6 +29,7 @@ final class Arguments {
                    hokorobi scan [options] ADDRESS.onion
                    hokorobi scan [options] http://127.0.0.1:PORT
                    hokorobi audit [options]
+                   hokorobi compare [options] ADDRESS.onion www.example.org
                    hokorobi --version
 
             Looks for mistakes that give away who or where an onion service is.  For the
@@ -36,6 +37,8 @@ final class Arguments {
             for it before anything else.  A server on this machine is reached directly,
             without Tor and without the file.  "audit" runs on the server, best as root, and
             reads its settings: it finds what no visitor can see, and connects to nothing.
+            "compare" reads two sites of yours, and tells what ties them together.  Both must
+            have their token; the clearnet site is reached over Tor as well.
 
             The address
               --address-file FILE      read the address from a file, or with "-" from standard
@@ -53,7 +56,8 @@ final class Arguments {
             What to look at
               --secrets-file FILE      strings that must not show up anywhere, one a line:
                                        the server's IP address and host name, your name
-              --ports N,N,...          the ports to try besides the web, or "none"
+              --ports N,N,...          the ports to try besides the web, or "none"; for
+                                       "compare", those of SSH (22)
               --max-pages N            pages to read at most (40)
               --max-files N            images and documents to read at most (20)
               --timeout SECONDS        for each connection and each answer (60)
@@ -98,7 +102,7 @@ final class Arguments {
         }
     }
 
-    enum Command { HELP, VERSION, TOKEN, SCAN, AUDIT }
+    enum Command { HELP, VERSION, TOKEN, SCAN, AUDIT, COMPARE }
 
     private static final Set<String> FOR_AUDIT_ONLY = Set.of("--torrc", "--service-ports", "--search", "--root");
     private static final Set<String> FOR_AUDIT = Set.of("--torrc", "--service-ports", "--search", "--root", "--secrets-file", "--format",
@@ -108,9 +112,14 @@ final class Arguments {
     private static final Pattern AUTH = Pattern.compile("([a-z2-7]{56}):descriptor:x25519:([A-Za-z2-7]{52})");
 
     Command command = Command.HELP;
-    /** An onion address, or null for a server on this machine. */
+    /** An onion address, or null for a server on this machine and a clearnet site. */
     String onion;
     URI local;
+    /** The name of a clearnet site, or null. */
+    String clearnet;
+    /** For a comparison: the other site.  Its options are those of this one. */
+    Arguments other;
+    List<Integer> sshPorts = List.of(22);
     String hostHeader;
     String clientAuthKey;
     Options options;
@@ -142,6 +151,7 @@ final class Arguments {
             case "token" -> Command.TOKEN;
             case "scan" -> Command.SCAN;
             case "audit" -> Command.AUDIT;
+            case "compare" -> Command.COMPARE;
             default -> throw new UsageException("unknown command: " + args[0]);
         };
         final Options d = Options.defaults();
@@ -155,7 +165,7 @@ final class Arguments {
         List<Integer> ports = d.ports();
         List<String> secrets = d.secrets();
         Path authFile = null;
-        String target = null;
+        final List<String> targets = new ArrayList<>();
         Path root = Path.of("/");
         final List<String> torrc = new ArrayList<>();
         final List<String> search = new ArrayList<>();
@@ -166,11 +176,15 @@ final class Arguments {
                 if (a.command == Command.AUDIT) {
                     throw new UsageException("an audit takes no address: it looks at the machine that it runs on");
                 }
-                target = one(target, o);
+                targets.add(o);
                 continue;
             }
             if (a.command == Command.AUDIT ? !FOR_AUDIT.contains(o) : FOR_AUDIT_ONLY.contains(o)) {
                 throw new UsageException(o + " is no option for " + args[0]);
+            }
+            if (a.command == Command.COMPARE && (o.equals("--without-token") || o.equals("--host"))) {
+                throw new UsageException(o + " is no option for compare"
+                        + (o.equals("--host") ? "" : ": it is for sites that are both yours, and only the tokens show that"));
             }
             if (o.equals("--without-token")) {
                 a.withoutToken = true;
@@ -192,12 +206,12 @@ final class Arguments {
                 case "--host" -> a.hostHeader = host(v);
                 case "--secrets-file" -> secrets = secrets(Path.of(v));
                 case "--client-auth-file" -> authFile = Path.of(v);
-                case "--ports" -> ports = ports(v);
+                case "--ports" -> a.sshPorts = ports = ports(v);
                 case "--max-pages" -> pages = number(o, v, 1, 10_000);
                 // --max-images: its name in 0.1.0
                 case "--max-files", "--max-images" -> files = number(o, v, 0, 10_000);
                 case "--max-minutes" -> minutes = number(o, v, 1, 10_000);
-                case "--address-file" -> target = one(target, address(v));
+                case "--address-file" -> targets.addAll(addresses(v, a.command == Command.COMPARE ? 2 : 1));
                 case "--key-dir" -> keyDir = Path.of(v);
                 case "--baseline" -> baseline = Path.of(v);
                 case "--save" -> a.save = Path.of(v);
@@ -237,14 +251,43 @@ final class Arguments {
             a.known = known(baseline, accepted, a.save, a.name());
             return a;
         }
-        if (keyDir != null) {
-            target = keyDir(keyDir, target);
+        final boolean compare = a.command == Command.COMPARE;
+        if (targets.size() > (compare ? 2 : 1)) {
+            throw new UsageException(compare ? "two addresses at a time" : "one address at a time");
+        }
+        if (keyDir != null && !compare) {
+            keyDir(keyDir, targets.isEmpty() ? null : targets.get(0), targets);
             a.keyDir = true;
         }
-        if (target == null) {
-            throw new UsageException("an address is missing");
+        if (targets.size() < (compare ? 2 : 1)) {
+            throw new UsageException(compare ? "two addresses are needed" : "an address is missing");
         }
-        a.target(target);
+        a.target(targets.get(0));
+        if (compare) {
+            a.other = new Arguments();
+            a.other.command = a.command;
+            a.other.target(targets.get(1));
+            if (a.clearnet != null && a.other.onion != null) {
+                // The onion service first, whatever the order: the report reads better, and is the same as the last
+                a.onion = a.other.onion;
+                a.other.clearnet = a.clearnet;
+                a.clearnet = null;
+                a.other.onion = null;
+            }
+            if (a.clearnet != null && a.other.clearnet != null) {
+                throw new UsageException("one of the two must be an onion service, or a server on this machine");
+            }
+            if (a.site().replaceFirst("/$", "").equals(a.other.site().replaceFirst("/$", ""))) {
+                throw new UsageException("the two addresses are the same");
+            }
+            if (keyDir != null) {
+                if (a.onion == null || a.other.onion != null) {
+                    throw new UsageException("--key-dir is for the onion service, and with \"compare\" there may be only one");
+                }
+                keyDir(keyDir, a.onion, targets);
+                a.keyDir = true;
+            }
+        }
         if (authFile != null) {
             a.clientAuthKey = clientAuthKey(authFile, a.onion);
         }
@@ -272,23 +315,25 @@ final class Arguments {
         return v;
     }
 
-    private static String one(String before, String target) throws UsageException {
-        if (before != null) {
-            throw new UsageException("one address at a time");
-        }
-        return target;
-    }
-
     /** How a report names the target. */
     String name() {
         if (audit != null) {
             // Not its host name, which the report had better not show
             return audit.root().equals(Path.of("/")) ? "audit of this server" : "audit of the files under " + audit.root();
         }
-        return onion != null ? onion : hostHeader == null ? local.toString() : local + " as " + hostHeader;
+        return other == null ? site() : site() + " and " + other.site();
+    }
+
+    /** The address of the one site. */
+    String site() {
+        return onion != null ? onion : clearnet != null ? clearnet : hostHeader == null ? local.toString() : local + " as " + hostHeader;
     }
 
     private static String address(String file) throws UsageException {
+        return addresses(file, 1).get(0);
+    }
+
+    private static List<String> addresses(String file, int max) throws UsageException {
         final List<String> l;
         if (file.equals("-")) {
             try {
@@ -300,27 +345,27 @@ final class Arguments {
             l = lines(Path.of(file));
         }
         final List<String> addresses = l.stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
-        if (addresses.size() != 1) {
-            throw new UsageException("the address file must hold one address, and holds " + addresses.size());
+        if (addresses.isEmpty() || addresses.size() > max) {
+            throw new UsageException("the address file must hold one address" + (max == 1 ? "" : " or two") + ", and holds " + addresses.size());
         }
-        return addresses.get(0);
+        return addresses;
     }
 
     /* Only who may read tor's files on the server can do this.  The secret key is never opened. */
-    private static String keyDir(Path dir, String target) throws UsageException {
+    private static void keyDir(Path dir, String target, List<String> targets) throws UsageException {
         final String host = Text.lower(address(dir.resolve("hostname").toString()));
         if (!OrchidTransport.isOnion(host)) {
             throw new UsageException(dir + " is not the directory of a version 3 onion service");
         }
         if (target == null) {
-            return host;
+            targets.add(host);
+            return;
         }
         final Arguments t = new Arguments();
         t.target(target);
         if (t.onion == null || !OrchidTransport.service(t.onion).equals(host)) {
             throw new UsageException(dir + " belongs to another onion service");
         }
-        return target;
     }
 
     private static List<Known.Accepted> accepted(Path file) throws UsageException {
@@ -394,7 +439,15 @@ final class Arguments {
         if (s.matches("[a-z2-7]{16}\\.onion")) {
             throw new UsageException("version 2 onion services no longer exist");
         }
-        if (command == Command.SCAN && s.matches("https?://(127\\.0\\.0\\.1|localhost|\\[::1])(:\\d{1,5})?/?")) {
+        final String name = s.replaceFirst("^https?://([^/]*)/?$", "$1");
+        if ((command == Command.COMPARE || command == Command.TOKEN) && ClearnetTransport.isName(name)) {
+            clearnet = name;
+            return;
+        }
+        if (command == Command.SCAN && ClearnetTransport.isName(name)) {
+            throw new UsageException("a scan is for onion services; to see what ties a clearnet site of yours to one, use \"hokorobi compare\"");
+        }
+        if ((command == Command.SCAN || command == Command.COMPARE) && s.matches("https?://(127\\.0\\.0\\.1|localhost|\\[::1])(:\\d{1,5})?/?")) {
             local = URI.create(s);
             if (local.getPort() > 65535) {
                 throw new UsageException("no such port: " + local.getPort());

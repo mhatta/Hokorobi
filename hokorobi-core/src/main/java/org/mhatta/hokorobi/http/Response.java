@@ -27,6 +27,9 @@ public final class Response {
     private final byte[] body;
     private final Cut cut;
     private final String unreadable;
+    private long sent;
+    private long received;
+    private long gzipTime;
 
     Response(URI url, int status, List<Map.Entry<String, String>> headers, byte[] body, Cut cut, String unreadable) {
         this.url = url;
@@ -35,6 +38,36 @@ public final class Response {
         this.body = body;
         this.cut = cut;
         this.unreadable = unreadable;
+    }
+
+    Response with(byte[] newBody, Cut newCut, String newUnreadable) {
+        final Response r = new Response(url, status, headers, newBody, newCut, newUnreadable);
+        r.time(sent, received);
+        return r;
+    }
+
+    void time(long whenSent, long whenReceived) {
+        sent = whenSent;
+        received = whenReceived;
+    }
+
+    void gzipTime(long seconds) {
+        gzipTime = seconds;
+    }
+
+    /** When the request was sent, by this machine's clock (milliseconds since 1970), or 0. */
+    public long sent() {
+        return sent;
+    }
+
+    /** When the headers were there, by this machine's clock. */
+    public long received() {
+        return received;
+    }
+
+    /** The time in the header of gzip data (seconds since 1970), or 0 if there is none. */
+    public long gzipTime() {
+        return gzipTime;
     }
 
     public URI url() {

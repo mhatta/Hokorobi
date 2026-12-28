@@ -1,22 +1,27 @@
 package org.mhatta.hokorobi.check;
 
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 import org.mhatta.hokorobi.Context;
 import org.mhatta.hokorobi.Hosts;
 import org.mhatta.hokorobi.Link;
 import org.mhatta.hokorobi.Links;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Site;
+import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.http.Response;
 
 /** Ties to the clearnet: what pages load from it, redirects, cookies, analytics. */
 public final class Clearnet implements Check {
-    private static final Pattern COOKIE_DOMAIN = Pattern.compile("(?i);\\s*domain=\\.?([^;\\s]{1,253})");
+    private static final Pattern COOKIE_DOMAIN = Pattern.compile("(?i);\\s*domain=\\.?([^;\\s]{1,253})(?=[;\\s]|$)");
     private static final Pattern ANALYTICS = Pattern.compile(
             "\\b(UA-\\d{4,10}-\\d{1,4}|GTM-[A-Z0-9]{5,9}|(?:ca-)?pub-\\d{16})\\b|[?&]id=(G-[A-Z0-9]{8,12})\\b");
 
@@ -48,9 +53,50 @@ public final class Clearnet implements Check {
         }
     }
 
+    /** The analytics and advertising IDs in a text. */
+    public static List<String> analytics(Response r) {
+        return ANALYTICS.matcher(r.text()).results().map(m -> m.group(1) != null ? m.group(1) : m.group(2)).distinct().toList();
+    }
+
+    static void name(Context c, URI where, String host, String evidence) {
+        if (host != null && !c.site().isOwnHost(host) && Site.isClearnetHost(host)) {
+            c.find("web.clearnet-name", Severity.MEDIUM, "The site gives a clearnet address as its own", where, evidence + ": " + host,
+                    "Give the application the onion address as its base URL, or leave this out on the onion service.  Whoever"
+                            + " runs that name runs this site too, as every visitor can see.");
+        }
+    }
+
+    /** The host of an address that stands somewhere in a file, or null. */
+    static String host(URI base, String ref) {
+        try {
+            final URI u = ref == null || ref.length() > 2000 ? null : Links.resolve(base, ref);
+            return u == null ? null : Hosts.of(u);
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /* What a page says of itself: a link to another site is something else */
+    private static void self(Context c, Response r) {
+        if (!r.isHtml()) {
+            return;
+        }
+        final Document d = Jsoup.parse(r.text());
+        for (Element e : d.select("link[rel~=(?i)^(canonical|shortlink|pingback|edituri|alternate|search)$][href], base[href]")) {
+            final String rel = Text.lower(e.attr("rel"));
+            // Other languages and formats of the page: of a feed, the address is the site's
+            name(c, r.url(), host(r.url(), e.attr("href")), rel.isEmpty() ? "base" : "link " + rel);
+        }
+        for (Element e : d.select("meta[property~=(?i)^og:url$][content], meta[name~=(?i)^(og:url|twitter:url|twitter:domain|identifier-url)$][content]")) {
+            final String v = e.attr("content");
+            name(c, r.url(), host(r.url(), v.contains("/") ? v : "//" + v), "meta " + Text.lower(e.attr("property") + e.attr("name")));
+        }
+    }
+
     @Override
     public void run(Context c) {
         final Site site = c.site();
+        c.pages().forEach(r -> self(c, r));
         for (Link l : site.links()) {
             if (l.loaded() && site.isClearnet(l.to())) {
                 c.find("web.clearnet-resource", Severity.MEDIUM, "A page loads something from the clearnet", l.from(),
@@ -80,10 +126,9 @@ public final class Clearnet implements Check {
                 }
             }
             if (r.isText()) {
-                final Matcher m = ANALYTICS.matcher(r.text());
-                while (m.find()) {
+                for (String id : analytics(r)) {
                     c.find("web.analytics-id", Severity.HIGH, "A page carries an analytics or advertising ID", r.url(),
-                            m.group(1) != null ? m.group(1) : m.group(2),
+                            id,
                             "Remove it.  The ID belongs to one account, and search engines for such IDs list every"
                                     + " site that uses it.");
                 }

@@ -47,7 +47,13 @@ final class Exif {
     }
 
     static boolean isImage(byte[] b) {
-        return b.length > 12 && ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 || Arrays.equals(Arrays.copyOf(b, 8), PNG) || isWebp(b));
+        return b.length > 12 && ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 || Arrays.equals(Arrays.copyOf(b, 8), PNG) || isWebp(b) || isHeif(b));
+    }
+
+    /** HEIC and AVIF, which are made as MP4 is. */
+    static boolean isHeif(byte[] b) {
+        return b.length > 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p'
+                && Set.of("heic", "heix", "hevc", "heim", "heis", "mif1", "msf1", "avif", "avis").contains(new String(b, 8, 4, StandardCharsets.ISO_8859_1));
     }
 
     private static boolean isWebp(byte[] b) {
@@ -97,6 +103,17 @@ final class Exif {
                 }
                 at += 12 + length;
             }
+        }
+        if (isHeif(b.array())) {
+            // Where it is stands in tables; its beginning is enough to know it by
+            final byte[] a = b.array();
+            for (int i = 12; i + 10 < a.length; i++) {
+                if (a[i] == 'E' && a[i + 1] == 'x' && a[i + 2] == 'i' && a[i + 3] == 'f' && a[i + 4] == 0 && a[i + 5] == 0
+                        && (a[i + 6] == 'I' && a[i + 7] == 'I' || a[i + 6] == 'M' && a[i + 7] == 'M')) {
+                    return part(b, i + 6, a.length);
+                }
+            }
+            return null;
         }
         if (isWebp(b.array())) {
             final ByteBuffer le = b.duplicate().order(ByteOrder.LITTLE_ENDIAN);

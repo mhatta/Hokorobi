@@ -30,7 +30,16 @@ public final class AdminPages implements Check {
             page(Severity.MEDIUM, "phpMyAdmin", "<title>\\s{0,20}phpMyAdmin|name=\"pma_username\"", "/phpmyadmin/"),
             page(Severity.MEDIUM, "phpPgAdmin", "<title>\\s{0,20}phpPgAdmin", "/phppgadmin/"),
             page(Severity.MEDIUM, "Adminer", "<title>[^<]{0,200}Adminer</title>", "/adminer.php", "/adminer/"),
-            page(Severity.MEDIUM, "PHP-FPM's status", "^pool: {1,30}\\S[^\\n]{0,200}\\nprocess manager:", "/status"));
+            page(Severity.MEDIUM, "PHP-FPM's status", "^pool: {1,30}\\S[^\\n]{0,200}\\nprocess manager:", "/status"),
+            page(Severity.HIGH, "Netdata", "\"mirrored_hosts\"|\"netdata-version\"|\"os_name\"\\s*:", "/api/v1/info"),
+            page(Severity.HIGH, "Spring Boot's environment", "\"propertySources\"\\s*:", "/actuator/env"),
+            page(Severity.HIGH, "the settings of a Rails application", "(?s)Rails version.{0,2000}Application root", "/rails/info/properties"),
+            page(Severity.HIGH, "Symfony's profiler", "(?i)<title>[^<]{0,100}Symfony Profiler", "/_profiler/"),
+            page(Severity.HIGH, "Go's variables", "\"cmdline\"\\s*:\\s*\\[", "/debug/vars"),
+            page(Severity.MEDIUM, "Go's profiler", "<title>/debug/pprof/</title>", "/debug/pprof/"),
+            page(Severity.MEDIUM, "the numbers for Prometheus", "(?m)^# (?:HELP|TYPE) [a-zA-Z_:]", "/metrics"),
+            page(Severity.MEDIUM, "lighttpd's status", "(?i)<title>Status</title>[\\s\\S]{0,5000}lighttpd|lighttpd[\\s\\S]{0,5000}Server-Status", "/server-statistics", "/server-config"),
+            page(Severity.MEDIUM, "Cacti", "(?i)<title>[^<]{0,60}\\bCacti\\b", "/cacti/"));
 
     @Override
     public void run(Context c) {

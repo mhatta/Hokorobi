@@ -9,18 +9,25 @@ import java.util.function.Consumer;
 
 import org.mhatta.hokorobi.check.Addresses;
 import org.mhatta.hokorobi.check.AdminPages;
+import org.mhatta.hokorobi.check.Applications;
 import org.mhatta.hokorobi.check.Certificate;
 import org.mhatta.hokorobi.check.Check;
 import org.mhatta.hokorobi.check.Clearnet;
+import org.mhatta.hokorobi.check.Clock;
+import org.mhatta.hokorobi.check.Contacts;
+import org.mhatta.hokorobi.check.Cookies;
 import org.mhatta.hokorobi.check.DirectoryListings;
 import org.mhatta.hokorobi.check.ErrorPages;
 import org.mhatta.hokorobi.check.ExposedFiles;
 import org.mhatta.hokorobi.check.Metadata;
 import org.mhatta.hokorobi.check.OtherSites;
+import org.mhatta.hokorobi.check.Paths;
 import org.mhatta.hokorobi.check.Ports;
+import org.mhatta.hokorobi.check.Redirects;
 import org.mhatta.hokorobi.check.Secrets;
 import org.mhatta.hokorobi.check.ServerStatus;
 import org.mhatta.hokorobi.check.Software;
+import org.mhatta.hokorobi.check.WellKnown;
 import org.mhatta.hokorobi.http.HttpClient;
 import org.mhatta.hokorobi.http.Response;
 
@@ -28,9 +35,9 @@ import org.mhatta.hokorobi.http.Response;
 public final class Scanner {
     /* Those that ask for something first: the others look at all the answers */
     private static final List<Check> WEB_CHECKS = List.of(new ExposedFiles(), new ServerStatus(), new AdminPages(),
-            new OtherSites(),
-            new DirectoryListings(), new ErrorPages(), new Clearnet(), new Addresses(), new Software(), new Secrets(),
-            new Metadata());
+            new WellKnown(), new Applications(), new OtherSites(),
+            new DirectoryListings(), new ErrorPages(), new Paths(), new Redirects(), new Clearnet(), new Cookies(), new Addresses(),
+            new Software(), new Contacts(), new Secrets(), new Metadata(), new Clock());
 
     private final Transport transport;
     private final Options options;
@@ -186,6 +193,58 @@ public final class Scanner {
             }
             report.failed("the rest: " + tooLong());
         }
+    }
+
+    /**
+     * Reads a site for a {@link Comparison}, without the checks of a scan.
+     *
+     * @param sshPorts where to ask for SSH host keys
+     * @throws IOException if there is nothing to compare
+     */
+    public Traits traits(List<HttpClient> webs, List<Integer> sshPorts, Report report) throws IOException {
+        final Traits t = new Traits(transport);
+        try {
+            IOException last = null;
+            for (HttpClient http : webs) {
+                final Context c = context(http, report);
+                progress.accept("reading " + http.base());
+                try {
+                    new Crawler(c.site(), options, report, http == forwarding).crawl();
+                    t.web(c);
+                } catch (IOException e) {
+                    report.failed(http.base() + ": " + e.getMessage());
+                    last = e;
+                }
+            }
+            if (last != null && t.fronts.isEmpty()) {
+                throw last;
+            }
+            if (t.pages.isEmpty()) {
+                final Response r = t.fronts.values().iterator().next();
+                final URI to = Links.location(r);
+                throw new IOException(to != null && Hosts.of(to) != null ? r.url() + " leads to " + Hosts.of(to) + ": name that address"
+                        : r.url() + " answers with an error (" + r.status() + ")" + (r.status() == 403 || r.status() == 503 || r.status() == 429
+                        ? "; it may refuse visitors who come over Tor" : ""));
+            }
+            if (transport.hasPorts()) {
+                final Context c = context(webs.get(0), report);
+                if (webs.stream().anyMatch(HttpClient::isTls)) {
+                    t.certificate(c, 443);
+                }
+                for (int port : sshPorts) {
+                    progress.accept("asking for SSH host keys at port " + port);
+                    if (!t.ssh(c, port)) {
+                        report.notChecked("SSH host keys: port " + port + " of " + transport.host() + " is closed or could not be reached");
+                    }
+                }
+            }
+        } catch (LimitedTransport.TimeUp e) {
+            if (t.pages.isEmpty()) {
+                throw new IOException(tooLong(), e);
+            }
+            report.failed("the rest of " + transport.host() + ": " + tooLong());
+        }
+        return t;
     }
 
     private Context context(HttpClient http, Report report) {

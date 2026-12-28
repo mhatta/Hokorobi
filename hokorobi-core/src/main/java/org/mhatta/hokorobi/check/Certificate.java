@@ -23,15 +23,22 @@ import org.mhatta.hokorobi.http.Watchdog;
 public final class Certificate {
     private Certificate() {}
 
+    /** The certificate that a TLS port shows, or null, which the report then tells. */
     @SuppressWarnings("try") // the watchdog only has to be there
-    public static void check(Context c, int port) {
-        final X509Certificate cert;
+    public static X509Certificate read(Context c, int port) {
         final int timeout = c.options().timeoutMillis();
         try (Socket raw = c.transport().connect(port, Transport.Channel.WEB, timeout); Watchdog ignored = new Watchdog(raw, timeout);
                 SSLSocket s = Tls.wrap(raw, c.transport().host(), port, timeout)) {
-            cert = (X509Certificate) s.getSession().getPeerCertificates()[0];
+            return (X509Certificate) s.getSession().getPeerCertificates()[0];
         } catch (IOException e) {
-            c.report().failed("the certificate at port " + port + ": " + e.getMessage());
+            c.report().failed("the certificate at port " + port + " of " + c.transport().host() + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    public static void check(Context c, int port) {
+        final X509Certificate cert = read(c, port);
+        if (cert == null) {
             return;
         }
         final String where = "port " + port;
@@ -49,6 +56,13 @@ public final class Certificate {
                             + "  Certificates are indexed: a search for these names finds the server."));
         }
         final String subject = cert.getSubjectX500Principal().getName();
+        // Debian's "snakeoil", and others that a machine makes for itself
+        if (subject.equals(cert.getIssuerX500Principal().getName()) && subject.matches("(?:.*,)?CN=(?!localhost\\b)[A-Za-z0-9-]+(?:,.*)?")) {
+            c.report().add(new Finding("tls.certificate-names", Severity.MEDIUM, "The certificate has the name of the machine", where,
+                    subject.replaceFirst("^(?:.*,)?CN=([A-Za-z0-9-]+).*$", "$1"),
+                    "Make a certificate that names the onion address only.  Certificates are indexed, and this one is the same at every"
+                            + " address of the machine."));
+        }
         Secrets.own(c, subject + "\n" + cert.getIssuerX500Principal().getName(), where, "in the certificate");
     }
 

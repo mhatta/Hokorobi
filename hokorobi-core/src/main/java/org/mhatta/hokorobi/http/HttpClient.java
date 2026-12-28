@@ -30,6 +30,7 @@ public final class HttpClient {
     public static final String USER_AGENT = "site-check/1.0";
     private static final int MAX_HEADER_BYTES = 64 * 1024;
     private static final int MIN_COMPRESSED = 16 * 1024;
+    private static final String IDENTITY = "Accept-Encoding: identity\r\n";
 
     private final Transport transport;
     private final int port;
@@ -72,8 +73,27 @@ public final class HttpClient {
      * within limits: a GET may be repeated, and Tor's circuits do break.
      */
     public Response get(String rawPathAndQuery, int maxBody, String hostHeader) throws IOException {
+        return get(rawPathAndQuery, maxBody, " HTTP/1.1\r\nHost: " + hostHeader + "\r\n", IDENTITY);
+    }
+
+    /** Lets the server compress the answer: what it writes into the header of gzip data is in {@link Response#gzipTime()}. */
+    public Response getCompressed(String rawPathAndQuery, int maxBody) throws IOException {
+        return get(rawPathAndQuery, maxBody, " HTTP/1.1\r\nHost: " + authority + "\r\n", "Accept-Encoding: gzip\r\n");
+    }
+
+    /** As clients did before there was a Host header: a server that needs a name then uses its own. */
+    public Response getWithoutHost(String rawPathAndQuery, int maxBody) throws IOException {
+        return get(rawPathAndQuery, maxBody, " HTTP/1.0\r\n", IDENTITY);
+    }
+
+    /** The last bytes of a file.  A server that does not know ranges sends the beginning, with status 200. */
+    public Response getEnd(String rawPathAndQuery, int bytes) throws IOException {
+        return get(rawPathAndQuery, bytes, " HTTP/1.1\r\nHost: " + authority + "\r\n", IDENTITY + "Range: bytes=-" + bytes + "\r\n");
+    }
+
+    private Response get(String rawPathAndQuery, int maxBody, String protocolAndHost, String more) throws IOException {
         try {
-            final Response r = getOnce(rawPathAndQuery, maxBody, hostHeader);
+            final Response r = getOnce(rawPathAndQuery, maxBody, protocolAndHost, more);
             if (!r.broken() || repeats <= 0) {
                 return r;
             }
@@ -85,10 +105,10 @@ public final class HttpClient {
             }
         }
         repeats--;
-        return getOnce(rawPathAndQuery, maxBody, hostHeader);
+        return getOnce(rawPathAndQuery, maxBody, protocolAndHost, more);
     }
 
-    private Response getOnce(String rawPathAndQuery, int maxBody, String hostHeader) throws IOException {
+    private Response getOnce(String rawPathAndQuery, int maxBody, String protocolAndHost, String more) throws IOException {
         final String path = target(rawPathAndQuery);
         final URI url = URI.create((tls ? "https://" : "http://") + authority + path);
         // A TLS handshake is one more answer to wait for
@@ -97,15 +117,15 @@ public final class HttpClient {
             try {
                 raw.setSoTimeout(timeoutMillis);
                 final Socket s = tls ? Tls.wrap(raw, transport.host(), port, timeoutMillis) : raw;
-                final String request = "GET " + path + " HTTP/1.1\r\n"
-                        + "Host: " + hostHeader + "\r\n"
+                final String request = "GET " + path + protocolAndHost
                         + "User-Agent: " + USER_AGENT + "\r\n"
                         + "Accept: */*\r\n"
-                        + "Accept-Encoding: identity\r\n"
+                        + more
                         + "Connection: close\r\n\r\n";
+                final long sent = System.currentTimeMillis();
                 s.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
                 s.getOutputStream().flush();
-                return read(url, new BufferedInputStream(s.getInputStream()), maxBody);
+                return read(url, new BufferedInputStream(s.getInputStream()), maxBody, sent);
             } catch (IOException e) {
                 if (w.fired()) {
                     throw new SocketTimeoutException("the answer took too long");
@@ -129,6 +149,10 @@ public final class HttpClient {
     }
 
     static Response read(URI url, InputStream in, int maxBody) throws IOException {
+        return read(url, in, maxBody, 0);
+    }
+
+    private static Response read(URI url, InputStream in, int maxBody, long sent) throws IOException {
         final int[] budget = {MAX_HEADER_BYTES};
         int status;
         List<Map.Entry<String, String>> headers;
@@ -138,6 +162,7 @@ public final class HttpClient {
         } while (status >= 100 && status < 200);
 
         final Response head = new Response(url, status, headers, new byte[0], Response.Cut.NO, null);
+        head.time(sent, System.currentTimeMillis());
         if (status == 204 || status == 304) {
             return head;
         }
@@ -171,7 +196,7 @@ public final class HttpClient {
     /* Told to send no compressed body, some servers do all the same */
     private static Response decoded(Response head, byte[] body, Response.Cut cut, int max) {
         if (!isCompressed(head) || body.length == 0) {
-            return new Response(head.url(), head.status(), head.headers(), body, cut, null);
+            return head.with(body, cut, null);
         }
         final String encoding = Text.lower(head.header("Content-Encoding"));
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -188,10 +213,14 @@ public final class HttpClient {
             // GZIPInputStream calls itself for each part of a file made of thousands.
             // Of a body that was cut, the beginning is still good
             if (out.size() == 0 || cut == Response.Cut.NO) {
-                return new Response(head.url(), head.status(), head.headers(), body, cut, encoding);
+                return head.with(body, cut, encoding);
             }
         }
-        return new Response(head.url(), head.status(), head.headers(), out.toByteArray(), c, null);
+        final Response r = head.with(out.toByteArray(), c, null);
+        if (encoding.endsWith("gzip") && body.length > 8) {
+            r.gzipTime((body[4] & 0xFFL) | (body[5] & 0xFFL) << 8 | (body[6] & 0xFFL) << 16 | (body[7] & 0xFFL) << 24);
+        }
+        return r;
     }
 
     private static int status(String line) throws IOException {

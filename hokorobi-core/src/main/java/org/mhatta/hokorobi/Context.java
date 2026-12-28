@@ -1,6 +1,7 @@
 package org.mhatta.hokorobi;
 
 import java.net.URI;
+import java.util.List;
 
 import org.mhatta.hokorobi.http.Response;
 
@@ -23,6 +24,16 @@ public record Context(Transport transport, Site site, Options options, Report re
     /** Asks for a path that need not exist, and reads the page as one of the site's. */
     public Response page(String path) {
         return site.read(path, Crawler.MAX_TEXT, false, report);
+    }
+
+    /** Keeps an answer that a check asked for in its own way, for the others to look at. */
+    public Response keep(Response r) {
+        return site.keep(r, MAX_PROBE, true, report);
+    }
+
+    /** The answers that are no error. */
+    public List<Response> pages() {
+        return site.responses().stream().filter(r -> r.status() == 200).toList();
     }
 
     /** Whether a path is better left alone: asking for it might change the site. */
