@@ -212,7 +212,7 @@ public final class Main {
         final OnionServiceInfo info;
         progress("reading the service's descriptor");
         try {
-            info = tor.getOnionServiceInfo(OrchidTransport.service(a.onion), 2L * a.options.timeoutMillis());
+            info = tor.getOnionServiceInfo(a.onion, 2L * a.options.timeoutMillis());
         } catch (OnionServiceConnectException e) {
             throw new NoScanException(OrchidTransport.explain(e.getStage()));
         } catch (OpenFailedException e) {

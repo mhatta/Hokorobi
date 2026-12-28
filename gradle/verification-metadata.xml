@@ -28,14 +28,14 @@
             <sha256 value="fabbb4aaf7fb5340aed0613826ecd110427999d765d8e0367cedde2950d7097c" origin="the file in the release of Hokorobi 0.1.0"/>
          </artifact>
       </component>
-      <component group="org.mhatta" name="orchid" version="3.5.0">
-         <artifact name="orchid-3.5.0.jar">
-            <sha256 value="e54a0c51ffecad531198236cfbb1dbb7e4d61e967493f95a383451403817dcd0" origin="the file in the release of Hokorobi 0.1.0"/>
+      <component group="org.mhatta" name="orchid" version="3.6.0">
+         <artifact name="orchid-3.6.0.jar">
+            <sha256 value="6bd88fbdc4e3bbd353bae7e0bb8e8024187550c2146ad3a04c0ce73b51a88df8" origin="SHA256SUMS of the release v3.6.0 of Orchid, and built again from its tag"/>
          </artifact>
       </component>
-      <component group="org.mhatta" name="orchid-pow" version="3.5.0">
-         <artifact name="orchid-pow-3.5.0.jar">
-            <sha256 value="1220e970824befd66767d36feedf99748eda2b05aac0ee7c1fb31f74d9ad903f" origin="the file in the release of Hokorobi 0.1.0"/>
+      <component group="org.mhatta" name="orchid-pow" version="3.6.0">
+         <artifact name="orchid-pow-3.6.0.jar">
+            <sha256 value="1220e970824befd66767d36feedf99748eda2b05aac0ee7c1fb31f74d9ad903f" origin="built from the tag v3.6.0 of Orchid; the same file as 3.5.0"/>
          </artifact>
       </component>
    </components>

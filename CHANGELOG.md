@@ -25,6 +25,9 @@ New:
 
 Changed:
 
+- Uses Orchid 3.6.0.  Where a service does not answer in time, the report says
+  what was being waited for: its descriptor, its introduction points, the
+  service itself or the server behind it.
 - `tor.no-pow` no longer advises to turn proof of work on without telling the
   other side: how hard the puzzle is can be watched by everyone, and could help
   to find the server during an attack.

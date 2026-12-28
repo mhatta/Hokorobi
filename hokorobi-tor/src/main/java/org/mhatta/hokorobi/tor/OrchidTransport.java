@@ -7,6 +7,7 @@ import java.net.SocketTimeoutException;
 import java.util.regex.Pattern;
 
 import com.subgraph.orchid.OnionServiceConnectException;
+import com.subgraph.orchid.OnionServiceTimeoutException;
 import com.subgraph.orchid.RelayCell;
 import com.subgraph.orchid.StreamOptions;
 import com.subgraph.orchid.TorClient;
@@ -20,7 +21,6 @@ public final class OrchidTransport implements Transport {
 
     private final TorClient tor;
     private final String host;
-    private final String service;
 
     public OrchidTransport(TorClient tor, String host) {
         if (!isOnion(host)) {
@@ -28,13 +28,9 @@ public final class OrchidTransport implements Transport {
         }
         this.tor = tor;
         this.host = Text.lower(host);
-        this.service = service(this.host);
     }
 
-    /**
-     * The address of the service without a subdomain.  Tor ignores the
-     * subdomain, which is for the web server; Orchid 3.5.0 refuses it.
-     */
+    /** The address of the service without a subdomain, which means nothing to Tor and is for the web server. */
     static String service(String host) {
         return host.substring(host.length() - 62);
     }
@@ -60,12 +56,28 @@ public final class OrchidTransport implements Transport {
                 .timeoutMillis(timeoutMillis)
                 .build();
         try {
-            return tor.getSocketFactory(o).createSocket(service, port);
+            return tor.getSocketFactory(o).createSocket(host, port);
         } catch (SocketTimeoutException e) {
-            throw new ConnectFailure(ConnectFailure.Kind.UNREACHABLE, "no answer in time", e);
+            throw new ConnectFailure(ConnectFailure.Kind.UNREACHABLE, late(e.getCause()), e);
         } catch (ConnectException e) {
             throw failure(e);
         }
+    }
+
+    /** What to say when the time was up. */
+    static String late(Throwable e) {
+        return "no answer in time" + (e instanceof OnionServiceTimeoutException t ? ": " + explain(t.getStep()) : "");
+    }
+
+    private static String explain(OnionServiceTimeoutException.Step step) {
+        return switch (step) {
+            case DESCRIPTOR -> "the directories were asked for the service's descriptor";
+            case RENDEZVOUS_POINT -> "Tor was still making a circuit, which says nothing about the service";
+            case INTRODUCTION -> "the service's introduction points were tried";
+            case PROOF_OF_WORK -> "the puzzle that the service asks for was still being solved";
+            case RENDEZVOUS -> "the service was told, and did not come to the rendezvous point";
+            case STREAM -> "the service was reached, and the server behind it did not answer";
+        };
     }
 
     static ConnectFailure failure(ConnectException e) {
