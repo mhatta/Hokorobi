@@ -208,6 +208,9 @@ the onion address, but treat it as something to keep to yourself.
 | `web.server-signature`, `web.stack-trace` | what error pages tell |
 | `web.directory-listing` | listed directories |
 | `web.clearnet-redirect`, `web.clearnet-resource`, `web.clearnet-header`, `web.cookie-domain`, `web.analytics-id` | ties to the clearnet: where pages lead by themselves, what they load, hosts in headers such as Content-Security-Policy |
+| `web.clearnet-script` | clearnet addresses that scripts go to (`fetch`, `WebSocket`, ...) or are set to (`apiUrl: "..."`) |
+| `web.script-address` | for information: other clearnet addresses in scripts, but for those that many libraries have |
+| `web.webrtc-server` | STUN and TURN servers in scripts: a browser that is not Tor Browser may go there past Tor |
 | `web.clearnet-name` | clearnet addresses that the site gives as its own: `canonical`, `og:url`, `robots.txt`, `sitemap.xml`, `security.txt`, Matrix, the Fediverse, WordPress and MediaWiki |
 | `web.ip-address`, `web.private-address`, `web.encoded-address` | IPv4 and IPv6 addresses in headers and pages, and in the cookies of a load balancer |
 | `web.clock`, `web.time-zone` | a clock that is wrong by more than 10 seconds; the time zone in pages, feeds, settings and compressed answers |
@@ -258,6 +261,8 @@ the onion address, but treat it as something to keep to yourself.
   mistakes.  Attacks on the network itself (traffic confirmation, guard
   discovery) are out of its reach.
 - Pages behind a login, forms, and pages that JavaScript makes are not read.
+- Scripts are read, not run: an address that a script puts together from parts
+  is not found.  Known libraries, such as jQuery, are left out.
 - Metadata in audio files, Matroska tags of other kinds and the old formats of
   Microsoft Office (`.doc`, `.xls`) is not looked at.
 - A scan reads only the version of an SSH server; its host key is read for a

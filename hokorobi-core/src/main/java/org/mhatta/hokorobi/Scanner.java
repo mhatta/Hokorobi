@@ -24,6 +24,7 @@ import org.mhatta.hokorobi.check.OtherSites;
 import org.mhatta.hokorobi.check.Paths;
 import org.mhatta.hokorobi.check.Ports;
 import org.mhatta.hokorobi.check.Redirects;
+import org.mhatta.hokorobi.check.Scripts;
 import org.mhatta.hokorobi.check.Secrets;
 import org.mhatta.hokorobi.check.ServerStatus;
 import org.mhatta.hokorobi.check.Software;
@@ -36,7 +37,7 @@ public final class Scanner {
     /* Those that ask for something first: the others look at all the answers */
     private static final List<Check> WEB_CHECKS = List.of(new ExposedFiles(), new ServerStatus(), new AdminPages(),
             new WellKnown(), new Applications(), new OtherSites(),
-            new DirectoryListings(), new ErrorPages(), new Paths(), new Redirects(), new Clearnet(), new Cookies(), new Addresses(),
+            new DirectoryListings(), new ErrorPages(), new Paths(), new Redirects(), new Clearnet(), new Scripts(), new Cookies(), new Addresses(),
             new Software(), new Contacts(), new Secrets(), new Metadata(), new Clock());
 
     private final Transport transport;
