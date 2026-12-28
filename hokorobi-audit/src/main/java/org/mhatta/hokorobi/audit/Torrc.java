@@ -157,6 +157,12 @@ final class Torrc {
         return last("HiddenServiceNonAnonymousMode").equals("1") || last("HiddenServiceSingleHopMode").equals("1");
     }
 
+    /** Whether the control port, which tells all that tor knows, asks for no password. */
+    boolean hasOpenControlPort() {
+        return options.stream().anyMatch(o -> o.name().equals("controlport") && !o.value().isEmpty() && !o.value().matches("0|unix:.*"))
+                && !last("CookieAuthentication").equals("1") && last("HashedControlPassword").isEmpty();
+    }
+
     boolean isRelay() {
         return options.stream().anyMatch(o -> o.name().equals("orport") && !o.value().equals("0") && !o.value().isEmpty());
     }

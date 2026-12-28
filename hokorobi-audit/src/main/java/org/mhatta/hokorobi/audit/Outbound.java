@@ -1,7 +1,9 @@
 package org.mhatta.hokorobi.audit;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -50,20 +52,22 @@ final class Outbound {
         }
         final Set<String> webUsers = new HashSet<>(WEB_USERS);
         webs.forEach(w -> webUsers.add(String.valueOf(w.user)));
+        // One place for each user: with every port one of its own, a report would never be the same as the last
+        final Map<String, Boolean> found = new LinkedHashMap<>();
         for (Sockets.Socket s : sockets.outgoing) {
             final Address.Range to = s.remote().range();
             final String user = users.name(s.uid());
             if (to != Address.Range.PUBLIC || tor.contains(s.uid()) || users.isTors(s.uid()) || torUsers.contains(user)) {
                 continue;
             }
-            final boolean web = webUsers.contains(user) || webUsers.contains(String.valueOf(s.uid()));
-            report.add(new Finding("outbound.connection", web ? Severity.MEDIUM : Severity.LOW,
+            found.put(user, webUsers.contains(user) || webUsers.contains(String.valueOf(s.uid())));
+        }
+        found.forEach((user, web) -> report.add(new Finding("outbound.connection", web ? Severity.MEDIUM : Severity.LOW,
                     web ? "The web server or an application of it has a connection to the Internet past Tor"
                             : "A program has a connection to the Internet past Tor",
-                    "user " + user + ", to port " + s.remote().port(), "",
+                    "user " + user, "",
                     "See what it is (as root: ss -tnp).  An application that fetches something for a visitor, such as a preview of a link,"
-                            + " shows the server's address to whoever chose it.  Let it use tor's SocksPort, or forbid it to connect."));
-        }
+                            + " shows the server's address to whoever chose it.  Let it use tor's SocksPort, or forbid it to connect.")));
         if (sockets.known) {
             report.notChecked("connections that were not open at the moment, and all that is not TCP, such as DNS and NTP");
         }

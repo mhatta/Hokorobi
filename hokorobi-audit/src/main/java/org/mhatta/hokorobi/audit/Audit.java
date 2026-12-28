@@ -226,6 +226,12 @@ public final class Audit {
                         "Nothing for most services: tor protects every service with a lighter form.  For one that stays up for more than"
                                 + " a month and has adversaries with means, see https://github.com/mikeperry-tor/vanguards."));
             }
+            if (t.hasOpenControlPort()) {
+                report.add(new Finding("torrc.control-port", Severity.MEDIUM, "Every program on this machine can control tor", t.file, "ControlPort",
+                        "Set CookieAuthentication 1, or a HashedControlPassword, or use ControlSocket.  Whoever finds a way to make the"
+                                + " site connect to an address of its own machine could ask tor for the server's address, or have it"
+                                + " run other services."));
+            }
             for (Torrc.Service s : t.services) {
                 permissions(s);
                 s.targets.forEach(x -> elsewhere(s, x));

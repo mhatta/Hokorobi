@@ -381,8 +381,20 @@ public class AuditTest {
         }
         sockets(s);
         final Report r = audit();
-        assertEquals(1, r.groups().stream().filter(g -> g.finding().id().equals("outbound.connection")).count());
-        assertTrue(TextReport.of(r), TextReport.of(r).contains("user me, to port 9001"));
+        assertEquals("[user me]", r.groups().stream().filter(g -> g.finding().id().equals("outbound.connection"))
+                .flatMap(g -> g.places().stream()).toList().toString());
+    }
+
+    @Test
+    public void controlPort() throws IOException {
+        final String torrc = java.nio.file.Files.readString(root.resolve("etc/tor/torrc"));
+        for (String ok : List.of("ControlPort 0", "ControlPort unix:/run/tor/control", "ControlPort 9051\nCookieAuthentication 1",
+                "ControlPort 9051\nHashedControlPassword 16:00")) {
+            file("/etc/tor/torrc", torrc + "\n" + ok + "\n");
+            expect(NONE);
+        }
+        file("/etc/tor/torrc", torrc + "\nControlPort 9051\n#CookieAuthentication 1\n");
+        expect("MEDIUM torrc.control-port");
     }
 
     @Test
