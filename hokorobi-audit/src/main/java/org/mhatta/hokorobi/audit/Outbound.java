@@ -60,7 +60,7 @@ final class Outbound {
             report.add(new Finding("outbound.connection", web ? Severity.MEDIUM : Severity.LOW,
                     web ? "The web server or an application of it has a connection to the Internet past Tor"
                             : "A program has a connection to the Internet past Tor",
-                    "user " + user, "to port " + s.remote().port(),
+                    "user " + user + ", to port " + s.remote().port(), "",
                     "See what it is (as root: ss -tnp).  An application that fetches something for a visitor, such as a preview of a link,"
                             + " shows the server's address to whoever chose it.  Let it use tor's SocksPort, or forbid it to connect."));
         }

@@ -26,7 +26,8 @@ final class Users {
         return names.getOrDefault(uid, String.valueOf(uid));
     }
 
+    /** Whether this is a user for tor.  Debian makes one for each instance: "_tor-NAME". */
     boolean isTors(int uid) {
-        return TOR.contains(name(uid));
+        return TOR.contains(name(uid)) || name(uid).startsWith("_tor-");
     }
 }

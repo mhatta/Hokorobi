@@ -364,6 +364,28 @@ public class AuditTest {
     }
 
     @Test
+    public void connectionsOfInstancesOfTor() throws IOException {
+        // As Debian's tor-instance-create names them
+        more("/etc/passwd", "_tor-relay:x:111:111::/var/lib/tor-instances/relay:/bin/false\nme:x:" + other() + ":100::/home/me:/bin/sh\n");
+        file("/etc/tor/instances/relay/torrc", "ORPort 9001\n");
+        final String[] s = new String[61];
+        s[0] = "0100007F:1F90 0A 33";
+        for (int i = 1; i < s.length; i++) {
+            s[i] = String.format("0501A8C0:%04X 01 111 057100CB:%04X", 40_000 + i, 9000 + i);
+        }
+        sockets(s);
+        expect("MEDIUM torrc.relay");
+        // Of others, one finding however many there are
+        for (int i = 1; i < s.length; i++) {
+            s[i] = s[i].replace(" 111 ", " " + other() + " ");
+        }
+        sockets(s);
+        final Report r = audit();
+        assertEquals(1, r.groups().stream().filter(g -> g.finding().id().equals("outbound.connection")).count());
+        assertTrue(TextReport.of(r), TextReport.of(r).contains("user me, to port 9001"));
+    }
+
+    @Test
     public void mail() throws IOException {
         file("/etc/postfix/main.cf", "inet_interfaces = loopback-only\ndefault_transport = error\nrelay_transport = error\n");
         file("/etc/exim4/update-exim4.conf.conf", "dc_eximconfig_configtype='local'\n");

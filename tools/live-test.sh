@@ -162,6 +162,12 @@ for f in .well-known/hokorobi.txt .env adminer.php; do
     on_site "test ! -e $webroot/$f && test ! -L $webroot/$f" || die "$webroot/$f exists, or $webroot cannot be reached"
 done
 on_site "test -d $webroot" || die "no directory $webroot"
+# Not only after ten minutes
+for d in "$webroot" "$webroot/.well-known"; do
+    on_site "test ! -e $d || test -w $d" || die "you may not write to $d on the site's machine.  Give yourself leave there,
+    sudo setfacl -m u:\$USER:rwx $d
+or use --sudo"
+done
 
 # 1
 version=$(basename "$zip" .zip); version=${version#hokorobi-}
