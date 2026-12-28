@@ -259,16 +259,42 @@ public class ComparisonTest {
     @Test
     public void aSiteThatCannotBeReadIsNotTakenForOneWithNothingInCommon() throws Exception {
         try (TestSite s = new TestSite(0)) {
-            for (String[] c : new String[][] {{"403 Forbidden\r\n", "it may refuse visitors who come over Tor"},
-                {"301 Moved\r\nLocation: https://example.net/\r\n", "leads to example.net: name that address"}}) {
-                s.raw("/", "HTTP/1.1 " + c[0] + "Content-Length: 0\r\n\r\n");
-                try {
-                    read(CLEAR, s.port(), new Report("x"));
-                    throw new AssertionError("a site to compare");
-                } catch (IOException e) {
-                    assertTrue(e.getMessage(), e.getMessage().contains(c[1]));
-                }
+            s.raw("/", "HTTP/1.1 301 Moved\r\nLocation: https://example.net/\r\nContent-Length: 0\r\n\r\n");
+            try {
+                read(CLEAR, s.port(), new Report("x"));
+                throw new AssertionError("a site to compare");
+            } catch (IOException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("leads to example.net: name that address"));
             }
+            s.raw("/", "HTTP/1.1 301 Moved\r\nLocation: https://" + CLEAR + "/\r\nContent-Length: 0\r\n\r\n");
+            final Report r = new Report("x");
+            read(CLEAR, s.port(), r);
+            assertFalse(r.isComplete());
+            assertTrue(r.notChecked().toString(), r.notChecked().toString().contains("leads to https://" + CLEAR + "/, which could not be read"));
+        }
+    }
+
+    /** As many onion services are: a directory without an index, and files in it for those who know their names. */
+    @Test
+    public void aSiteWithoutAFrontPage() throws Exception {
+        try (TestSite a = new TestSite(0); TestSite b = new TestSite(0)) {
+            final String forbidden = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\n\r\n<title>403 Forbidden</title>";
+            a.raw("/", forbidden);
+            b.html("/", "<title>Me</title>");
+            Report r = compare(a, b);
+            assertEquals("[]", ids(r));
+            assertFalse(r.isComplete());
+            assertTrue(r.notChecked().toString(), r.notChecked().toString().contains("the pages of " + ONION));
+            for (TestSite s : List.of(a, b)) {
+                s.put("/favicon.ico", "", bytes(500, 1));
+            }
+            r = compare(a, b);
+            assertEquals("[MEDIUM same.favicon]", ids(r));
+            assertFalse(r.isComplete());
+            // Two servers' error pages say nothing about them
+            b.raw("/", forbidden);
+            a.otherHost(ONION, TestSite.answer("403 Forbidden", "Content-Type: text/html\r\n", "<title>403 Forbidden</title>!".getBytes(StandardCharsets.UTF_8)));
+            assertEquals("[MEDIUM same.favicon]", ids(compare(a, b)));
         }
     }
 }

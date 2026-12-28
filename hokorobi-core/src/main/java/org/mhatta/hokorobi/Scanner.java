@@ -224,12 +224,8 @@ public final class Scanner {
             if (last != null && t.fronts.isEmpty()) {
                 throw last;
             }
-            if (t.answers.stream().noneMatch(x -> x.status() == 200)) {
-                final Response r = t.fronts.values().iterator().next();
-                final URI to = Links.location(r);
-                throw new IOException(to != null && Hosts.of(to) != null ? r.url() + " leads to " + Hosts.of(to) + ": name that address"
-                        : r.url() + " answers with an error (" + r.status() + ")" + (r.status() == 403 || r.status() == 503 || r.status() == 429
-                        ? "; it may refuse visitors who come over Tor" : ""));
+            if (t.fronts.values().stream().noneMatch(x -> x.status() == 200) && t.answers.stream().noneMatch(x -> x.status() == 200 && x.isHtml())) {
+                noPage(t.fronts.values().iterator().next(), report);
             }
             if (transport.hasPorts()) {
                 final Context c = context(webs.get(0), report);
@@ -259,6 +255,21 @@ public final class Scanner {
             report.failed("the rest of " + transport.host() + ": " + tooLong());
         }
         return t;
+    }
+
+    /*
+     * A service may well have no front page, and show its icon, certificate
+     * and SSH host key all the same.  Another site's address is a mistake of
+     * whoever gave this one.
+     */
+    private void noPage(Response front, Report report) throws IOException {
+        final URI to = Links.location(front);
+        final String host = to == null ? null : Hosts.of(to);
+        if (host != null && !host.equalsIgnoreCase(transport.host())) {
+            throw new IOException(front.url() + " leads to " + host + ": name that address");
+        }
+        report.failed("the pages of " + transport.host() + ": " + front.url() + (host != null ? " leads to " + to + ", which could not be read"
+                : " answers with an error (" + front.status() + ")") + ", so that no page was read");
     }
 
     private Context context(HttpClient http, Report report) {

@@ -170,7 +170,7 @@ public final class Comparison {
                 continue; // its own page, whatever the name
             }
             final boolean leads = r.isRedirect() && Links.location(r) != null && host.equalsIgnoreCase(Hosts.of(Links.location(r)));
-            if (leads || wanted.fronts.values().stream().anyMatch(w -> like(r, w))) {
+            if (leads || wanted.fronts.values().stream().anyMatch(w -> w.status() == 200 && like(r, w))) {
                 add("same.host", Severity.HIGH, "The server of one site shows the other to whoever asks for its name", e.getKey().base().toString(),
                         "with the Host header of the other",
                         "Whoever suspects that the two belong together can make sure.  Let the server behind the onion service serve that site"

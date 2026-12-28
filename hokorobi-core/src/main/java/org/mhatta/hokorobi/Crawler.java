@@ -90,6 +90,9 @@ final class Crawler {
             if (read == 1 && r.isRedirect() && !forwards) {
                 noteMove(r);
             }
+            if (read == 1 && r.status() >= 400) {
+                report.notChecked(r.url() + " answers with an error (" + r.status() + "): pages that nothing leads to from there");
+            }
             final Found links = linksOf(r);
             boolean all = !links.full;
             for (Link l : links.list) {
