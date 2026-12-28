@@ -1,5 +1,10 @@
 # Hokorobi
 
+[![CI](https://github.com/mhatta/hokorobi/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mhatta/hokorobi/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mhatta/hokorobi?include_prereleases)](https://github.com/mhatta/hokorobi/releases)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
+![Java 17+](https://img.shields.io/badge/Java-17%2B-blue)
+
 Hokorobi (綻び, "a seam coming undone") looks for the mistakes that give away
 who or where an onion service is, so that its operator can mend them before
 someone else pulls the thread.  It follows the idea of
