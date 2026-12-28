@@ -60,7 +60,7 @@ public final class Audit {
 
     private void run() throws NoServiceException {
         for (String f : torrcs()) {
-            tors.add(new Torrc(f, machine, report));
+            tors.add(new Torrc(f, defaults(f), machine, report));
         }
         final List<Torrc.Service> services = tors.stream().flatMap(t -> t.services.stream()).toList();
         if (services.isEmpty() && settings.servicePorts().isEmpty()) {
@@ -205,6 +205,20 @@ public final class Audit {
             report.failed("Arti is running: its settings are not understood");
         }
         return l;
+    }
+
+    /* The file that distributions put before their users' own, or null */
+    private String defaults(String torrc) {
+        for (Processes.Process p : processes.named("tor")) {
+            if (isTors(p) && torrc.equals(p.after("-f", "--torrc-file"))) {
+                final String f = p.after("--defaults-torrc");
+                return f != null && f.startsWith("/") && machine.isFile(f) ? f : null;
+            }
+        }
+        // Not running, or hidden: as Debian starts it
+        final String f = torrc.equals("/etc/tor/torrc") ? "/usr/share/tor/tor-service-defaults-torrc"
+                : torrc.startsWith("/etc/tor/instances/") ? "/usr/share/tor/tor-service-defaults-torrc-instances" : null;
+        return f != null && machine.isFile(f) ? f : null;
     }
 
     private boolean isTors(Processes.Process p) {

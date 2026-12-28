@@ -395,6 +395,15 @@ public class AuditTest {
         }
         file("/etc/tor/torrc", torrc + "\nControlPort 9051\n#CookieAuthentication 1\n");
         expect("MEDIUM torrc.control-port");
+        // Debian sets it for its users
+        file("/usr/share/tor/tor-service-defaults-torrc", "User debian-tor\nCookieAuthentication 1\n");
+        expect(NONE);
+        // A tor that is running tells whether it reads them
+        file("/proc/1/cmdline", "init\0");
+        file("/proc/50/cmdline", "/usr/bin/tor\0--defaults-torrc\0/usr/share/tor/tor-service-defaults-torrc\0-f\0/etc/tor/torrc\0");
+        assertFalse(ids(audit()).contains("control-port"));
+        file("/proc/50/cmdline", "/usr/bin/tor\0-f\0/etc/tor/torrc\0");
+        assertTrue(ids(audit()).contains("control-port"));
     }
 
     @Test

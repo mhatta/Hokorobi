@@ -34,10 +34,14 @@ final class Torrc {
     private final Machine machine;
     private final Report report;
 
-    Torrc(String file, Machine machine, Report report) {
+    /** @param defaults the settings that come before these, as tor's option --defaults-torrc names them, or null */
+    Torrc(String file, String defaults, Machine machine, Report report) {
         this.file = file;
         this.machine = machine;
         this.report = report;
+        if (defaults != null) {
+            read(defaults, 0);
+        }
         read(file, 0);
         services();
     }
