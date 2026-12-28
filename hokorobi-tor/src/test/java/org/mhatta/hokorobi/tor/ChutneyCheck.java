@@ -105,6 +105,8 @@ public final class ChutneyCheck {
             check("port 443 was read as well: " + places(r, "web.ip-address"),
                     places(r, "web.ip-address").stream().anyMatch(p -> p.startsWith("https://" + onion)));
             check("not a single onion service", !found.contains("tor.single-onion"));
+            check("the numbers of the descriptor: " + r.counts(), r.counts().getOrDefault("introduction points", 0) > 0
+                    && r.counts().getOrDefault("descriptor lifetime in minutes", 0) > 0);
 
             final long drip = System.nanoTime();
             String ended = "";

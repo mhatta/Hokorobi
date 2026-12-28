@@ -195,6 +195,7 @@ the onion address, but treat it as something to keep to yourself.
 |---|---|
 | `tor.single-onion` | the service is not anonymous (single onion service) |
 | `tor.client-auth`, `tor.no-pow` | for information |
+| `tor.few-introduction-points`, `tor.many-introduction-points`, `tor.pow-active` | for information: what else the descriptor tells everyone who has the address |
 | `own-secret` | something from `--secrets-file` |
 | `web.service-key` | the service's secret key can be downloaded |
 | `web.private-key` | PEM, OpenSSH, PGP and Bitcoin (WIF) private keys on pages |
