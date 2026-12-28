@@ -123,7 +123,12 @@ public final class Scanner {
      */
     public boolean isProven(List<HttpClient> webs, Ownership ownership) throws IOException {
         IOException last = null;
+        // On the way to a clearnet site, others can read what is not encrypted
+        final boolean secureOnly = Site.isClearnetHost(transport.host()) && webs.stream().anyMatch(HttpClient::isTls);
         for (HttpClient http : webs) {
+            if (secureOnly && !http.isTls()) {
+                continue;
+            }
             try {
                 if (ownership.isProven(http, transport.host())) {
                     return true;
@@ -219,7 +224,7 @@ public final class Scanner {
             if (last != null && t.fronts.isEmpty()) {
                 throw last;
             }
-            if (t.pages.isEmpty()) {
+            if (t.answers.stream().noneMatch(x -> x.status() == 200)) {
                 final Response r = t.fronts.values().iterator().next();
                 final URI to = Links.location(r);
                 throw new IOException(to != null && Hosts.of(to) != null ? r.url() + " leads to " + Hosts.of(to) + ": name that address"
@@ -228,8 +233,17 @@ public final class Scanner {
             }
             if (transport.hasPorts()) {
                 final Context c = context(webs.get(0), report);
-                if (webs.stream().anyMatch(HttpClient::isTls)) {
+                final boolean secure = webs.stream().anyMatch(HttpClient::isTls);
+                if (secure) {
                     t.certificate(c, 443);
+                }
+                // An exit relay does not tell a closed port from one that it could not reach
+                if (Site.isClearnetHost(transport.host()) && webs.size() < 2) {
+                    if (secure) {
+                        report.notChecked("port 80 of " + transport.host() + ": closed, or out of reach over Tor");
+                    } else {
+                        report.failed("port 443 of " + transport.host() + ", and with it the certificate: closed, or out of reach over Tor");
+                    }
                 }
                 for (int port : sshPorts) {
                     progress.accept("asking for SSH host keys at port " + port);
@@ -239,7 +253,7 @@ public final class Scanner {
                 }
             }
         } catch (LimitedTransport.TimeUp e) {
-            if (t.pages.isEmpty()) {
+            if (t.answers.isEmpty()) {
                 throw new IOException(tooLong(), e);
             }
             report.failed("the rest of " + transport.host() + ": " + tooLong());
@@ -267,6 +281,11 @@ public final class Scanner {
                 check.run(c);
             } catch (LimitedTransport.TimeUp e) {
                 up = e; // those that ask for nothing can still look at what was read
+            } catch (RuntimeException | StackOverflowError e) {
+                // No site should be able to keep the others from being told what the other checks found
+                final StackTraceElement[] at = e.getStackTrace();
+                c.report().failed("the check " + check.getClass().getSimpleName() + " of " + c.site().http().base() + ": it failed, which is a bug ("
+                        + e.getClass().getSimpleName() + (at.length > 0 ? " at " + at[0].getFileName() + ":" + at[0].getLineNumber() : "") + ")");
             }
         }
         if (up != null) {

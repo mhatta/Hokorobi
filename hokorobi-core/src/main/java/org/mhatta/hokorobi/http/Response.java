@@ -156,6 +156,22 @@ public final class Response {
         return t.startsWith("text/") || t.endsWith("json") || t.endsWith("xml") || t.endsWith("javascript");
     }
 
+    /**
+     * The text, without its last word if the rest was not read: that may be
+     * the first half of a secret, which no one would recognize as one.
+     */
+    public String words() {
+        final String s = text();
+        if (cut == Cut.NO) {
+            return s;
+        }
+        int end = s.length();
+        while (end > 0 && !Character.isWhitespace(s.charAt(end - 1)) && "<>\"'".indexOf(s.charAt(end - 1)) < 0) {
+            end--;
+        }
+        return s.substring(0, end);
+    }
+
     public String text() {
         Charset cs = StandardCharsets.UTF_8;
         final String t = header("Content-Type");

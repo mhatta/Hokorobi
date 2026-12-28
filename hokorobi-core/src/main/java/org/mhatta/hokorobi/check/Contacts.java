@@ -44,9 +44,9 @@ public final class Contacts implements Check {
         if (!r.isText() || r.mediaType().endsWith("javascript") || r.mediaType().equals("text/css")) {
             return out;
         }
-        final StringBuilder b = new StringBuilder(r.isHtml() ? Paths.content(r) : r.text());
+        final StringBuilder b = new StringBuilder(r.isHtml() ? Paths.content(r) : r.words());
         if (r.isHtml()) {
-            for (Element e : Jsoup.parse(r.text()).select("a[href^=mailto:], a[href^=bitcoin:], a[href^=monero:], a[href^=ethereum:]")) {
+            for (Element e : Jsoup.parse(r.words()).select("a[href^=mailto:], a[href^=bitcoin:], a[href^=monero:], a[href^=ethereum:]")) {
                 final String h = e.attr("href").replace("%40", "@");
                 final int q = h.indexOf('?');
                 b.append('\n').append(h.substring(h.indexOf(':') + 1, q < 0 ? h.length() : q));
@@ -223,7 +223,7 @@ public final class Contacts implements Check {
             if (!r.isText()) {
                 continue;
             }
-            final Matcher m = PGP.matcher(r.isHtml() ? Paths.content(r) : r.text());
+            final Matcher m = PGP.matcher(r.isHtml() ? Paths.content(r) : r.words());
             for (int i = 0; i < 20 && m.find(); i++) {
                 final Key k = key(m.group(1));
                 if (k != null) {

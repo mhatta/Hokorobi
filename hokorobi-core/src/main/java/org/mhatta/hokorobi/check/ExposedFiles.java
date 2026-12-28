@@ -35,44 +35,44 @@ public final class ExposedFiles implements Check {
     private static final Predicate<String> ARCHIVE = s -> s.startsWith("PK\3\4") || s.startsWith("\u001F\u008B\b") || s.startsWith("BZh9")
             || s.startsWith("\u00FD7zXZ") || s.startsWith("7z\u00BC\u00AF");
 
-    private static Probe left(String path, Severity severity, String title, Predicate<String> looksLike) {
-        return new Probe("web.exposed-file", path, 512, severity, title, looksLike, LEFT_ADVICE);
+    private static Probe left(String path, int bytes, Severity severity, String title, Predicate<String> looksLike) {
+        return new Probe("web.exposed-file", path, bytes, severity, title, looksLike, LEFT_ADVICE);
     }
 
     /* What editors, deployment and haste leave behind */
     private static final List<Probe> LEFT = List.of(
-            left("/wp-config.php.bak", Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
-            left("/wp-config.php~", Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
-            left("/.wp-config.php.swp", Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
-            left("/config.php.bak", Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
-            left("/config.php~", Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
-            left("/.env.bak", Severity.HIGH, "An environment file can be downloaded", SETTINGS),
-            left("/.env.local", Severity.HIGH, "An environment file can be downloaded", SETTINGS),
-            left("/.env.production", Severity.HIGH, "An environment file can be downloaded", SETTINGS),
-            left("/backup.sql", Severity.HIGH, "A copy of a database can be downloaded", DUMP),
-            left("/dump.sql", Severity.HIGH, "A copy of a database can be downloaded", DUMP),
-            left("/database.sql", Severity.HIGH, "A copy of a database can be downloaded", DUMP),
-            left("/db.sql", Severity.HIGH, "A copy of a database can be downloaded", DUMP),
-            left("/backup.sql.gz", Severity.HIGH, "A copy of a database can be downloaded", ARCHIVE),
-            left("/backup.zip", Severity.HIGH, "An archive that may hold the whole site can be downloaded", ARCHIVE),
-            left("/backup.tar.gz", Severity.HIGH, "An archive that may hold the whole site can be downloaded", ARCHIVE),
-            left("/www.zip", Severity.HIGH, "An archive that may hold the whole site can be downloaded", ARCHIVE),
-            left("/.vscode/sftp.json", Severity.HIGH, "An editor's settings, with the server's address, can be downloaded",
+            left("/wp-config.php.bak", 16, Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
+            left("/wp-config.php~", 16, Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
+            left("/.wp-config.php.swp", 16, Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
+            left("/config.php.bak", 16, Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
+            left("/config.php~", 16, Severity.HIGH, "A copy of a settings file can be downloaded", PHP),
+            left("/.env.bak", 200, Severity.HIGH, "An environment file can be downloaded", SETTINGS),
+            left("/.env.local", 200, Severity.HIGH, "An environment file can be downloaded", SETTINGS),
+            left("/.env.production", 200, Severity.HIGH, "An environment file can be downloaded", SETTINGS),
+            left("/backup.sql", 200, Severity.HIGH, "A copy of a database can be downloaded", DUMP),
+            left("/dump.sql", 200, Severity.HIGH, "A copy of a database can be downloaded", DUMP),
+            left("/database.sql", 200, Severity.HIGH, "A copy of a database can be downloaded", DUMP),
+            left("/db.sql", 200, Severity.HIGH, "A copy of a database can be downloaded", DUMP),
+            left("/backup.sql.gz", 16, Severity.HIGH, "A copy of a database can be downloaded", ARCHIVE),
+            left("/backup.zip", 16, Severity.HIGH, "An archive that may hold the whole site can be downloaded", ARCHIVE),
+            left("/backup.tar.gz", 16, Severity.HIGH, "An archive that may hold the whole site can be downloaded", ARCHIVE),
+            left("/www.zip", 16, Severity.HIGH, "An archive that may hold the whole site can be downloaded", ARCHIVE),
+            left("/.vscode/sftp.json", 512, Severity.HIGH, "An editor's settings, with the server's address, can be downloaded",
                     s -> s.contains("\"host\"")),
-            left("/sftp-config.json", Severity.HIGH, "An editor's settings, with the server's address, can be downloaded",
+            left("/sftp-config.json", 512, Severity.HIGH, "An editor's settings, with the server's address, can be downloaded",
                     s -> s.contains("\"upload_on_save\"") || s.contains("\"host\"")),
-            left("/.idea/workspace.xml", Severity.MEDIUM, "An editor's settings can be downloaded", s -> s.contains("<project version=")),
-            left("/docker-compose.yml", Severity.MEDIUM, "The settings of the site's containers can be downloaded",
+            left("/.idea/workspace.xml", 200, Severity.MEDIUM, "An editor's settings can be downloaded", s -> s.contains("<project version=")),
+            left("/docker-compose.yml", 512, Severity.MEDIUM, "The settings of the site's containers can be downloaded",
                     s -> s.matches("(?s)(?:.*\\n)?services:\\s*\\n.*") && !s.contains("<html")),
-            left("/.bash_history", Severity.HIGH, "The commands that someone typed on the server can be read",
+            left("/.bash_history", 200, Severity.HIGH, "The commands that someone typed on the server can be read",
                     s -> !s.contains("<") && s.lines().filter(l -> l.matches("(?:sudo |cd |ls\\b|vi[m ]|nano |git |apt|ssh |cat |systemctl ).*|ls|exit")).count() >= 2),
-            left("/.ssh/id_rsa", Severity.HIGH, "A private SSH key can be downloaded", KEY),
-            left("/.ssh/id_ed25519", Severity.HIGH, "A private SSH key can be downloaded", KEY),
-            left("/.git-credentials", Severity.HIGH, "A file with passwords can be downloaded", s -> s.matches("(?s)https?://[^\\s/<>]+:[^\\s/<>]+@.*")),
-            left("/.hg/requires", Severity.HIGH, "The site's Mercurial repository can be downloaded",
+            left("/.ssh/id_rsa", 40, Severity.HIGH, "A private SSH key can be downloaded", KEY),
+            left("/.ssh/id_ed25519", 40, Severity.HIGH, "A private SSH key can be downloaded", KEY),
+            left("/.git-credentials", 16, Severity.HIGH, "A file with passwords can be downloaded", s -> s.matches("https?://[^\\s<>]+")),
+            left("/.hg/requires", 100, Severity.HIGH, "The site's Mercurial repository can be downloaded",
                     s -> s.lines().anyMatch(l -> l.equals("revlogv1") || l.equals("store") || l.equals("share-safe"))),
-            left("/wp-content/debug.log", Severity.HIGH, "A log of errors can be downloaded", s -> s.matches("(?s)\\[\\d\\d-\\w{3}-\\d{4} .*")),
-            left("/error_log", Severity.HIGH, "A log of errors can be downloaded", s -> s.matches("(?s)\\[\\d\\d-\\w{3}-\\d{4} .*")));
+            left("/wp-content/debug.log", 40, Severity.HIGH, "A log of errors can be downloaded", s -> s.matches("(?s)\\[\\d\\d-\\w{3}-\\d{4} .*")),
+            left("/error_log", 40, Severity.HIGH, "A log of errors can be downloaded", s -> s.matches("(?s)\\[\\d\\d-\\w{3}-\\d{4} .*")));
     private static final int MAX_SCRIPTS = 3;
 
     private static final List<Probe> PROBES = List.of(
@@ -105,7 +105,7 @@ public final class ExposedFiles implements Check {
         all.addAll(LEFT);
         // An editor's copy of a script that visitors run
         c.site().responses().stream().map(r -> r.url().getRawPath()).filter(p -> p.endsWith(".php")).distinct().limit(MAX_SCRIPTS)
-                .forEach(p -> all.add(left(p + "~", Severity.HIGH, "A copy of a script's source can be downloaded", PHP)));
+                .forEach(p -> all.add(left(p + "~", 16, Severity.HIGH, "A copy of a script's source can be downloaded", PHP)));
         for (Probe p : all) {
             final Response r = c.probe(p.path(), p.bytes());
             if (r != null && r.status() == 200 && p.looksLike().test(Text.latin1(r.body()))) {

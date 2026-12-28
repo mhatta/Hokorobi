@@ -11,7 +11,8 @@ New:
   have their token and tells what they have in common: certificates, SSH host
   keys, icons, files and their times, passages, titles, contacts, IDs, unusual
   headers, clocks that are wrong by the same time, and whether the server of the
-  one shows the other.  The clearnet site is reached over Tor.
+  one shows the other.  The clearnet site is reached over Tor, and its token
+  (`token --path` tells where it goes) does not show what it is for.
 - A scan finds
   - the name that a server puts into redirects when it is asked without a Host
     header, and its port;
@@ -39,6 +40,10 @@ Changed:
 
 Repaired:
 
+- A check that fails no longer ends the scan: the report says so, has what the
+  others found, and counts as not complete.
+- The audit reads the settings that a distribution puts before `torrc`
+  (`--defaults-torrc`).
 - A cookie domain of more than 253 characters was cut, and could show a part of
   a string of `--secrets-file`.
 

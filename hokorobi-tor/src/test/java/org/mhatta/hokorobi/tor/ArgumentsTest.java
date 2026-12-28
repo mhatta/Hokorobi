@@ -63,6 +63,8 @@ public class ArgumentsTest {
         assertEquals("www.example.org", Arguments.parse(new String[] {"token", "www.example.org"}, DIR).clearnet);
         assertEquals("http://127.0.0.1:80", Arguments.parse(new String[] {"compare", ONION, "http://127.0.0.1:80"}, DIR).other.local.toString());
 
+        assertEquals(true, Arguments.parse(new String[] {"token", "--path", "www.example.org"}, DIR).pathOnly);
+        refused("scan", "--path", ONION);
         refused("compare");
         refused("compare", ONION);
         refused("compare", ONION, ONION);

@@ -25,7 +25,7 @@ import org.mhatta.hokorobi.audit.Audit;
 /** The command line. */
 final class Arguments {
     static final String USAGE = """
-            Usage: hokorobi token ADDRESS.onion
+            Usage: hokorobi token [--path] ADDRESS.onion
                    hokorobi scan [options] ADDRESS.onion
                    hokorobi scan [options] http://127.0.0.1:PORT
                    hokorobi audit [options]
@@ -38,7 +38,8 @@ final class Arguments {
             without Tor and without the file.  "audit" runs on the server, best as root, and
             reads its settings: it finds what no visitor can see, and connects to nothing.
             "compare" reads two sites of yours, and tells what ties them together.  Both must
-            have their token; the clearnet site is reached over Tor as well.
+            have their token; the clearnet site is reached over Tor as well.  Its token goes to
+            a place that only you know, which "token --path" prints.
 
             The address
               --address-file FILE      read the address from a file, or with "-" from standard
@@ -126,6 +127,8 @@ final class Arguments {
     boolean json;
     boolean verbose;
     boolean withoutToken;
+    /** Whether "token" is to print where the file goes, and not what is in it. */
+    boolean pathOnly;
     boolean allowIncomplete;
     /** Whether the service's own directory was shown. */
     boolean keyDir;
@@ -188,6 +191,13 @@ final class Arguments {
             }
             if (o.equals("--without-token")) {
                 a.withoutToken = true;
+                continue;
+            }
+            if (o.equals("--path")) {
+                if (a.command != Command.TOKEN) {
+                    throw new UsageException("--path is for token");
+                }
+                a.pathOnly = true;
                 continue;
             }
             if (o.equals("--allow-incomplete")) {

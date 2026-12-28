@@ -90,6 +90,7 @@ fi
 for p in "$webroot" "$access_log" "$clearnet_dir"; do
     case $p in *[!A-Za-z0-9._/-]*) die "only letters, digits and . _ - / in paths on the server: $p" ;; esac
 done
+case $clearnet in -*|*[!A-Za-z0-9.-]*) die "not the name of a site: $clearnet" ;; esac
 for h in "$host" "$clearnet_host"; do
     case $h in -*|*[!A-Za-z0-9.@_-]*) die "not a host for ssh: $h" ;; esac
 done
@@ -98,7 +99,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/hokorobi-live.XXXXXX") || exit 2
 created=
 server_pid=
 audit_dir=
-clearnet_token='' clearnet_made=''
+clearnet_token=
 
 # Runs a command on the machine of the site
 on_site() {
@@ -130,11 +131,9 @@ on_clearnet() {
     fi
 }
 remove_clearnet() {
-    [ -z "$clearnet_token" ] || on_clearnet "rm -f $clearnet_dir/.well-known/hokorobi.txt" \
-        || { echo "live-test: STILL ON THE SITE, delete it: $clearnet_dir/.well-known/hokorobi.txt" >&2; return 1; }
-    # Only if this script made it, and nothing else is in it
-    [ -z "$clearnet_made" ] || on_clearnet "rmdir $clearnet_dir/.well-known" 2>/dev/null
-    clearnet_token='' clearnet_made=''
+    [ -z "$clearnet_token" ] || on_clearnet "rm -f $clearnet_dir$clearnet_token" \
+        || { echo "live-test: STILL ON THE SITE, delete it: $clearnet_dir$clearnet_token" >&2; return 1; }
+    clearnet_token=
 }
 remove_audit() {
     # Only ever a name that this script made, and only if it made the directory
@@ -167,7 +166,7 @@ fail() {
 }
 # For what is shown: people paste it elsewhere
 mask() {
-    sed 's/[a-z2-7]\{56\}\.onion/ADDRESS.onion/g; s/^/        /'
+    sed "s/[a-z2-7]\{56\}\.onion/ADDRESS.onion/g; ${clearnet:+s/$(echo "$clearnet" | sed 's/\./\\./g')/CLEARNET/g; }s/^/        /"
 }
 # What a scan with exit status 3 could not check: the reason why
 reasons() {
@@ -341,14 +340,16 @@ compare compare-local "http://127.0.0.1:$port"
 kill $server_pid 2>/dev/null; server_pid=
 if [ -n "$clearnet" ]; then
     "$bin" token --data-dir "$work/data" "$clearnet" > "$work/token2" 2> "$work/err" || die "no token for $clearnet: $(cat "$work/err")"
-    on_clearnet "test -d $clearnet_dir/.well-known" || { on_clearnet "umask 022; mkdir $clearnet_dir/.well-known" && clearnet_made=1; }
-    if on_clearnet "test ! -e $clearnet_dir/.well-known/hokorobi.txt" \
-            && clearnet_token=1 && on_clearnet "set -C; umask 022; cat > $clearnet_dir/.well-known/hokorobi.txt" < "$work/token2"; then
+    # A name of random digits, made for this run: no other file has it
+    path=$("$bin" token --path --data-dir "$work/data" "$clearnet" 2>/dev/null)
+    case ${path#/} in *[!0-9a-f.tx]*|'') die "no place for the token of the clearnet site" ;; esac
+    clearnet_token=$path
+    if on_clearnet "set -C; umask 022; cat > $clearnet_dir$path" < "$work/token2"; then
         compare compare-clearnet "$clearnet"
     else
-        fail "13 cannot put the token on $clearnet"
+        fail "13 cannot put the token on the clearnet site"
     fi
-    remove_clearnet || fail "   the token could not be removed from $clearnet"
+    remove_clearnet || fail "   the token could not be removed from the clearnet site"
 else
     skip "13 with a clearnet site: no --clearnet"
 fi

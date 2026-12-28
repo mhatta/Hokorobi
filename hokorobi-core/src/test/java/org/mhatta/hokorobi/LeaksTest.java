@@ -51,9 +51,11 @@ public class LeaksTest {
             s.put("/backup.zip", "", b("PK\3\4xxxx"));
             s.put("/.vscode/sftp.json", "", b("{\"name\": \"x\", \"host\": \"203.0.114.9\"}"));
             s.put("/docker-compose.yml", "", b("version: '3'\nservices:\n  web:\n"));
+            s.put("/.ssh/id_ed25519", "", b("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE"));
+            s.put("/.git-credentials", "", b("https://hanako:geheim@git.example.net\n"));
             s.put("/.bash_history", "", b("cd /var/www\nsudo vim x\nexit\n"));
             final Report r = scan(s.port());
-            assertEquals(TextReport.of(r), 7, r.groups().stream().filter(g -> g.finding().id().equals("web.exposed-file")).count());
+            assertEquals(TextReport.of(r), 9, r.groups().stream().filter(g -> g.finding().id().equals("web.exposed-file")).count());
             assertFalse(TextReport.of(r).contains("geheim"));
         }
         // A site that answers everything with a page of its own, in HTML and in Markdown
@@ -177,6 +179,46 @@ public class LeaksTest {
             final Report r = scan(s.port());
             assertEquals("[LOW web.source-map, MEDIUM web.local-path]", ids(r));
             assertFalse(TextReport.of(r).contains("hanako"));
+        }
+    }
+
+    /** Development builds have such a line.  It is no address on the web. */
+    @Test
+    public void aSourceMapThatIsNoAddress() throws Exception {
+        for (String map : List.of("webpack:///a.js.map", "mailto:x", "//", "http://", "data:application/json,x", "javascript:x")) {
+            try (TestSite s = site("<script src=/a.js></script>")) {
+                s.put("/a.js", "Content-Type: text/javascript\r\n", b("x()\n//# sourceMappingURL=" + map));
+                final Report r = scan(s.port());
+                assertEquals(map, "[]", ids(r));
+                assertTrue(map + r.notChecked(), r.isComplete());
+            }
+        }
+    }
+
+    /** Where reading stopped, the half of a secret must not get through. */
+    @Test
+    public void halfASecretAtTheEndOfWhatWasRead() throws Exception {
+        final String secret = "real-host.example.com";
+        final Options d = Options.defaults();
+        for (int kind = 0; kind < 3; kind++) {
+            try (TestSite s = new TestSite(0)) {
+                final String before = kind == 0 ? "x@" : kind == 1 ? "<link rel=canonical href=https://" : "Sitemap: https://";
+                final int limit = kind == 2 ? 64 * 1024 : 512 * 1024;
+                final String start = "<title>x</title>\n";
+                for (int cut = 9; cut < secret.length(); cut += 3) {
+                    final int fill = limit - cut - before.length();
+                    if (kind < 2) {
+                        s.html("/", start + " ".repeat(fill - start.length()) + before + secret + "/ more");
+                    } else {
+                        s.html("/", start).put("/robots.txt", "Content-Type: text/plain\r\n", b(" ".repeat(fill - 1) + "\n" + before + secret + "/ more"));
+                    }
+                    final Report r = new Report("test", List.of(secret));
+                    final Scanner q = new Scanner(new LoopbackTransport("127.0.0.1"), new Options(d.maxPages(), d.maxFiles(), d.timeoutMillis(), d.maxMinutes(),
+                            List.of(), List.of(secret)), x -> { });
+                    q.scan(List.of(q.web(s.port(), false, HOST)), r);
+                    assertFalse(kind + " " + cut + TextReport.of(r), TextReport.of(r).contains("real-host"));
+                }
+            }
         }
     }
 

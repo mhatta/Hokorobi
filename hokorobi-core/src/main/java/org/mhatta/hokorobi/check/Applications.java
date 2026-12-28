@@ -70,15 +70,15 @@ public final class Applications implements Check {
             return;
         }
         if (rest) {
-            final Matcher m = ADDRESS.matcher(root.text());
+            final Matcher m = ADDRESS.matcher(root.words());
             while (m.find()) {
                 Clearnet.name(c, root.url(), Clearnet.host(root.url(), m.group(1).replace("\\/", "/")), "WordPress's settings");
             }
-            if (ZONE.matcher(root.text()).find()) {
+            if (ZONE.matcher(root.words()).find()) {
                 zone(c, root.url(), "in WordPress's settings");
             }
             final Response r = c.probe(users);
-            if (r != null && r.status() == 200 && r.text().strip().startsWith("[") && USER.matcher(r.text()).find()) {
+            if (r != null && r.status() == 200 && r.words().strip().startsWith("[") && USER.matcher(r.words()).find()) {
                 users(c, r, "the REST interface lists them");
             }
         }
@@ -95,20 +95,20 @@ public final class Applications implements Check {
     }
 
     private static boolean isRest(Response r) {
-        return r != null && r.status() == 200 && REST.matcher(r.text()).find();
+        return r != null && r.status() == 200 && REST.matcher(r.words()).find();
     }
 
     private static void wiki(Context c, String at) {
         final Response r = c.probe(at + "/api.php?action=query&meta=siteinfo&format=json");
-        if (r == null || r.status() != 200 || !r.text().contains("\"generator\":\"MediaWiki")) {
+        if (r == null || r.status() != 200 || !r.words().contains("\"generator\":\"MediaWiki")) {
             return;
         }
-        final Matcher m = WIKI_ADDRESS.matcher(r.text());
+        final Matcher m = WIKI_ADDRESS.matcher(r.words());
         while (m.find()) {
             final String a = m.group(1).replace("\\/", "/");
             Clearnet.name(c, r.url(), Clearnet.host(r.url(), a.contains("//") ? a : "//" + a), "MediaWiki's settings");
         }
-        if (WIKI_ZONE.matcher(r.text()).find()) {
+        if (WIKI_ZONE.matcher(r.words()).find()) {
             zone(c, r.url(), "in MediaWiki's settings");
         }
     }

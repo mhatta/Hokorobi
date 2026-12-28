@@ -1,8 +1,8 @@
 package org.mhatta.hokorobi.check;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.mhatta.hokorobi.Severity;
@@ -16,9 +16,8 @@ import org.mhatta.hokorobi.check.Metadata.Item;
 final class Video {
     /* ISO 6709, as in "+35.6812+139.7671/": in the user data, and in Apple's metadata */
     private static final Pattern POSITION = Pattern.compile("[+-]\\d{2}(?:\\d{2}){0,2}(?:\\.\\d{1,8})?[+-]\\d{3}(?:\\d{2}){0,2}(?:\\.\\d{1,8})?(?:[+-]\\d{1,6}(?:\\.\\d{1,8})?)?(?:CRS[^/]{1,20})?/");
-    private static final Pattern PROGRAM = Pattern.compile("\\u00A9(?:too|swr|enc).{4,20}?([\\x20-\\x7E]{4,100})", Pattern.DOTALL);
-    private static final Pattern DEVICE = Pattern.compile("\\u00A9(?:mak|mod).{4,20}?[\\x20-\\x7E]{2,100}|com\\.apple\\.quicktime\\.(?:make|model)|com\\.android\\.(?:manufacturer|model)", Pattern.DOTALL);
-    private static final Pattern AUTHOR = Pattern.compile("\\u00A9(?:ART|aut|wrt|dir).{4,20}?[^\\x00-\\x1F]{2,100}|com\\.apple\\.quicktime\\.author", Pattern.DOTALL);
+    private static final Pattern DEVICE = Pattern.compile("com\\.apple\\.quicktime\\.(?:make|model)|com\\.android\\.(?:manufacturer|model)");
+    private static final int MAX_VALUE = 200;
 
     private Video() {}
 
@@ -54,15 +53,15 @@ final class Video {
         if (named && POSITION.matcher(m).find() || m.contains("loci\0")) {
             items.add(new Item(Severity.HIGH, "the position where it was taken (GPS)", ""));
         }
-        if (AUTHOR.matcher(m).find()) {
+        if (!entry(m, "ART", "aut", "wrt", "dir").isEmpty() || m.contains("com.apple.quicktime.author")) {
             items.add(new Item(Severity.HIGH, "the name of its author", ""));
         }
-        if (DEVICE.matcher(m).find()) {
+        if (!entry(m, "mak", "mod").isEmpty() || DEVICE.matcher(m).find()) {
             items.add(new Item(Severity.LOW, "the model of the camera", ""));
         }
-        final Matcher p = PROGRAM.matcher(m);
-        if (p.find()) {
-            items.add(new Item(Severity.LOW, "the program that wrote it", p.group(1).strip()));
+        final String program = entry(m, "too", "swr", "enc");
+        if (!program.isEmpty()) {
+            items.add(new Item(Severity.LOW, "the program that wrote it", program));
         }
         // Seconds since 1904, or 0: "mvhd", a version and three flags, the time
         final int h = m.indexOf("mvhd");
@@ -70,6 +69,34 @@ final class Video {
             items.add(new Item(Severity.LOW, "the time it was made", ""));
         }
         return items.stream().distinct().toList();
+    }
+
+    /*
+     * The value of the first of these entries, or "".  Before the name stands
+     * the length of the whole; after it, in files as iTunes makes them, a box
+     * "data" with a type and a language, and in QuickTime's a length and a
+     * language.
+     */
+    private static String entry(String m, String... names) {
+        for (String n : names) {
+            for (int at = m.indexOf("\u00A9" + n); at >= 0; at = m.indexOf("\u00A9" + n, at + 1)) {
+                if (at < 4 || at + 8 > m.length()) {
+                    continue;
+                }
+                final long length = (long) m.charAt(at - 4) << 24 | m.charAt(at - 3) << 16 | m.charAt(at - 2) << 8 | m.charAt(at - 1);
+                final int end = (int) Math.min(m.length(), at - 4 + length);
+                final int from = m.startsWith("data", at + 8) ? at + 20 : at + 8;
+                // Cut in the middle, or no entry at all
+                if (at - 4 + length > m.length() || from >= end || end - from > MAX_VALUE) {
+                    continue;
+                }
+                final String v = new String(m.substring(from, end).getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8).strip();
+                if (!v.isEmpty() && v.chars().noneMatch(Character::isISOControl)) {
+                    return v;
+                }
+            }
+        }
+        return "";
     }
 
     /* Matroska: an identifier, a length, the value */

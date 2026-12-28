@@ -30,8 +30,10 @@ Hokorobi is written in Java and reaches the Tor network through
 - It connects to the service and nowhere else, whatever the pages link to.  The
   way there leads over Tor, and over your bridge if you name one.
 - The audit runs on your own server, reads files, and connects to nothing.
-- It compares two sites only if both have the token, which shows that both are
-  yours: there is no way around it.  What it reads for that stays in memory.
+- It compares two sites only if both have the token, and has no option to do
+  without.  What it reads for that stays in memory.
+- The tokens keep honest people honest.  They cannot stop someone who sends
+  another's site through a port of this machine, or changes the program.
 - Reports say where a key, a position or a name is shown, but do not repeat it.
   The strings of `--secrets-file` and the values in the query of a URL
   (`?session=...`, `;jsessionid=...`) are blanked in every line.
@@ -133,14 +135,22 @@ two together: the same icon, SSH host key or sentence is enough for a search
 engine.
 
 ```
-hokorobi token www.example.org > /var/www/clearnet/.well-known/hokorobi.txt
+hokorobi token www.example.org > "/var/www/clearnet$(hokorobi token --path www.example.org)"
 hokorobi compare youraddress.onion www.example.org
 ```
 
-Both sites need their token, each its own.  They are read one after the other,
+Both sites need their token, each its own.  That of the clearnet site is a file
+with a name of random digits: whoever sees it does not learn that its operator
+has to do with onion services.  Delete it afterwards.  If the site has HTTPS,
+the token is asked for over that only.
+
+**The report names both sites, and so ties them together itself.**  Treat it, what
+`--save` writes and an `--address-file` with both as you would a secret.
+
+The sites are read one after the other,
 over circuits of their own, and put side by side on this machine.  The
 clearnet site is reached through an exit relay; if it refuses visitors from
-Tor, it cannot be compared.  The onion address is never sent to it, nor named to
+Tor, it cannot be compared, and what could not be reached is under "Not checked".  The onion address is never sent to it, nor named to
 the exit: whether the clearnet server shows the onion site to those who ask for
 it is for the audit to find (`listen.public`).
 
@@ -267,6 +277,8 @@ the onion address, but treat it as something to keep to yourself.
   from the machine itself and for one who does not.  Where that fails, the
   report says that there is a rule to look at.  Modules such as `mod_remoteip`
   and `realip`, which change the address, are not taken into account.
+- Files that many sites have are not compared: known libraries, and those that
+  come with WordPress and Apache.  The report tells how many.
 - The audit sees the connections of one moment, not DNS, and firewall rules only
   in the usual files, not whether they are in force.
 - The search for copies of keys stops at 500,000 files in each place.  The

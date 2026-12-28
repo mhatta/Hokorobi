@@ -74,7 +74,10 @@ public class ComparisonTest {
             b.put("/js/jquery.min.js", "Content-Type: text/javascript\r\n", bytes(500, 3));
             final Report r = compare(a, b);
             assertEquals(TextReport.of(r), "[]", ids(r));
-            assertEquals(List.of(), r.notChecked());
+            // Said, but no failure
+            assertEquals("[1 file(s) of http://shop.onion/ that many sites have, such as libraries, are not compared,"
+                    + " 1 file(s) of http://www.example.net/ that many sites have, such as libraries, are not compared]", r.notChecked().toString());
+            assertTrue(r.isComplete());
             assertTrue(a.requests().stream().allMatch(q -> q.startsWith("GET ")));
         }
     }
@@ -105,9 +108,11 @@ public class ComparisonTest {
             final byte[] front = "<title>Me</title>my page".getBytes(StandardCharsets.UTF_8);
             b.html("/", "<title>Me</title>my page");
             a.html("/", "<title>Shop</title>");
-            // TestSite answers every other name with this: an unknown one as well, which a scan finds
+            // TestSite answers every other name with this, as a server does whose default site it is
             a.otherHost(ONION, TestSite.answer("200 OK", "Content-Type: text/html\r\n", front));
-            assertEquals("[]", ids(compare(a, b)));
+            assertEquals("[HIGH same.host]", ids(compare(a, b)));
+            a.otherHost(ONION, TestSite.answer("200 OK", "Content-Type: text/html\r\n", "<title>Shop</title>!".getBytes(StandardCharsets.UTF_8)));
+            assertEquals("its own page for every name", "[]", ids(compare(a, b)));
         }
         try (TestSite b = new TestSite(0); HostileServer a = new HostileServer(true, (path, host, s) -> {
             if (!path.equals("/")) {
@@ -124,6 +129,115 @@ public class ComparisonTest {
             final Report r = new Report("x");
             Comparison.run(read(ONION, a.port(), r), read(CLEAR, b.port(), r), r);
             assertEquals(TextReport.of(r), "[HIGH same.host]", ids(r));
+        }
+    }
+
+    @Test
+    public void aRedirectNamesTheOtherSiteToo() throws Exception {
+        try (TestSite a = new TestSite(0); TestSite b = new TestSite(0)) {
+            a.html("/", "<title>Shop</title><a href=/old>old</a>").raw("/old", "HTTP/1.1 302 Found\r\nLocation: https://" + CLEAR + "/\r\nContent-Length: 0\r\n\r\n");
+            b.html("/", "<title>Me</title>");
+            assertEquals("[MEDIUM same.link]", ids(compare(a, b)));
+        }
+    }
+
+    /** What looks like the name of a library is compared all the same. */
+    @Test
+    public void ownPicturesWithCommonNames() throws Exception {
+        for (String p : List.of("/img/summer-moment.png", "/icons/me.png", "/wp-content/themes/mine/logo.png", "/js/momentous.js", "/wp-content/themes/mine/main.js")) {
+            try (TestSite a = new TestSite(0); TestSite b = new TestSite(0)) {
+                for (TestSite s : List.of(a, b)) {
+                    s.html("/", "<title>" + s.port() + " x</title><script src=" + p + "></script>").put(p, "", bytes(500, 1));
+                }
+                assertEquals(p, "[LOW same.file]", ids(compare(a, b)));
+            }
+        }
+        for (String p : List.of("/jquery.min.js", "/js/jquery-3.7.1.js", "/bootstrap.bundle.min.js", "/vendor/react-dom.production.min.js", "/icons/folder.gif",
+                "/wp-includes/css/x.css", "/css/font-awesome.min.css")) {
+            assertTrue(p, org.mhatta.hokorobi.check.Paths.isCommon(p));
+        }
+    }
+
+    /** A clearnet site through an exit relay, where a closed port looks like one out of reach. */
+    @Test
+    public void whatCouldNotBeReachedIsSaid() throws Exception {
+        try (TestSite a = new TestSite(0)) {
+            a.html("/", "<title>Shop</title>");
+            for (String host : List.of(CLEAR, ONION)) {
+                final Report r = new Report("x");
+                final Scanner s = new Scanner(ports(host, a.port(), host.equals(CLEAR) ? Transport.ConnectFailure.Kind.CLOSED
+                        : Transport.ConnectFailure.Kind.UNREACHABLE), Options.defaults(), x -> { });
+                s.traits(List.of(s.web(80, false, null)), List.of(22), r);
+                assertFalse(host, r.isComplete());
+                assertTrue(r.notChecked().toString(), r.notChecked().toString().contains(host.equals(CLEAR) ? "port 443 of " + CLEAR
+                        : "SSH host keys at port 22 of " + ONION));
+            }
+        }
+    }
+
+    private static Transport ports(String host, int port, Transport.ConnectFailure.Kind other) {
+        final Transport t = named(host, port);
+        return new Transport() {
+            @Override
+            public String host() {
+                return host;
+            }
+
+            @Override
+            public boolean hasPorts() {
+                return true;
+            }
+
+            @Override
+            public Socket connect(int p, Channel channel, int timeoutMillis) throws IOException {
+                if (p != 80) {
+                    throw new ConnectFailure(other, "x", null);
+                }
+                return t.connect(p, channel, timeoutMillis);
+            }
+        };
+    }
+
+    /** On the way to a clearnet site others read along, and its visitors must not see what the file is for. */
+    @Test
+    public void theTokenOfAClearnetSiteTellsNothing() throws Exception {
+        final Ownership o = new Ownership(new byte[32]);
+        assertEquals(Ownership.PATH, o.path(ONION));
+        assertTrue(o.path(CLEAR), o.path(CLEAR).matches("/[0-9a-f]{20}\\.txt"));
+        assertFalse(o.path(CLEAR).equals(o.path("www.example.org")));
+        assertFalse(o.path(CLEAR).equals(new Ownership(new byte[] {1}).path(CLEAR)));
+        assertFalse(o.code(CLEAR).contains(o.path(CLEAR).substring(1, 9)));
+        final java.util.List<Integer> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (TestSite a = new TestSite(0)) {
+            a.html(o.path(CLEAR), o.code(CLEAR));
+            final Transport t = named(CLEAR, a.port());
+            final Transport noting = new Transport() {
+                @Override
+                public String host() {
+                    return CLEAR;
+                }
+
+                @Override
+                public boolean hasPorts() {
+                    return true;
+                }
+
+                @Override
+                public Socket connect(int p, Channel channel, int timeoutMillis) throws IOException {
+                    asked.add(p);
+                    return t.connect(80, channel, timeoutMillis);
+                }
+            };
+            final Scanner s = new Scanner(noting, Options.defaults(), x -> { });
+            assertTrue(s.isProven(List.of(s.web(80, false, null)), o));
+            asked.clear();
+            try {
+                s.isProven(List.of(s.web(80, false, null), s.web(443, true, null)), o);
+            } catch (IOException e) {
+                // TestSite speaks no TLS
+            }
+            assertFalse(asked.isEmpty());
+            assertFalse(asked.toString(), asked.contains(80));
         }
     }
 

@@ -29,38 +29,46 @@ public final class Paths implements Check {
             "runneradmin", "node", "app", "git", "www", "www-data", "circleci", "travis", "jenkins", "builder", "build", "docker", "code", "coder");
     private static final Pattern MAP = Pattern.compile("[#@]\\s?sourceMappingURL=([^\\s'\"*]{1,500})");
     private static final Pattern SOURCES = Pattern.compile("\"sources\"\\s*:\\s*\\[\\s*\"");
-    /** Files that thousands of sites have. */
-    public static final Pattern LIBRARY = Pattern.compile("(?i)jquery|bootstrap|font-?awesome|fontello|glyphicons|modernizr|normalize|popper|lodash|underscore|backbone|angular"
-            + "|react(?:-dom)?[.-]|vue[.-]|d3[.-]|three[.-]|swiper|slick|lightbox|highlight|prism|mathjax|katex|leaflet|moment|hammer|polyfill|html5shiv|respond"
-            + "|/wp-includes/|/wp-content/(?:plugins|themes)/|/icons/|/sites/all/|/core/(?:misc|assets)/|/resources/lib/");
+    /** Scripts and style sheets that thousands of sites have, by their names. */
+    private static final Pattern LIBRARY = Pattern.compile("(?i)(?:^|[/._-])(?:jquery|bootstrap|font-?awesome|fontello|glyphicons|modernizr|normalize|popper|lodash|underscore|backbone"
+            + "|angular|react|react-dom|vue|d3|three|swiper|slick|lightbox|highlight|prism|mathjax|katex|leaflet|moment|hammer|polyfill|html5shiv|respond)(?=[._-])[^/]*\\.(?:m?js|css)(?:\\.map)?$"
+            + "|/wp-includes/|/sites/all/|/core/(?:misc|assets)/|/resources/lib/");
+    /* Those that Apache has beside the names of files */
+    private static final Pattern APACHE_ICON = Pattern.compile("^/icons/(?:small/)?(?:a|alert|apache_.*|back|ball|binary|binhex|blank|bomb|box\\d?|broken|burst|c|comp|compressed|continued|dir|diskimg|down|dvi|f|folder.*"
+            + "|forward|generic.*|hand|image\\d?|index|layout|left|link|movie|odf.*|p|patch|pdf|pie\\d|portal|ps|quill|right|screw|script|sound\\d?|sphere\\d|tar|tex|text|transfer|unknown|up|uu|uuencoded|world\\d)\\.(?:gif|png)$");
+
+    /** Whether so many sites have the file that it says nothing about any of them. */
+    public static boolean isCommon(String path) {
+        return LIBRARY.matcher(path).find() || APACHE_ICON.matcher(path).matches();
+    }
 
     @Override
     public void run(Context c) {
         final Map<String, String> maps = new LinkedHashMap<>();
         for (Response r : c.pages()) {
             final boolean script = r.mediaType().endsWith("javascript") || r.mediaType().equals("text/css");
-            if (script && !LIBRARY.matcher(r.url().getRawPath()).find()) {
+            if (script && !isCommon(r.url().getRawPath()) && !r.url().getRawPath().contains("/wp-content/plugins/")) {
                 final String header = r.header("SourceMap");
-                final Matcher m = MAP.matcher(r.text());
+                final Matcher m = MAP.matcher(r.words());
                 String to = header;
                 while (m.find()) {
                     to = m.group(1); // the last one counts
                 }
                 final java.net.URI u = to == null || to.startsWith("data:") ? null : resolve(r, to);
-                if (u != null && u.getRawAuthority().equalsIgnoreCase(c.site().http().base().getRawAuthority())) {
+                if (u != null && u.getRawAuthority() != null && u.getRawAuthority().equalsIgnoreCase(c.site().http().base().getRawAuthority())) {
                     maps.put(u.getRawQuery() == null ? u.getRawPath() : u.getRawPath() + "?" + u.getRawQuery(), "");
                 }
             }
         }
         for (String p : maps.keySet().stream().limit(MAX_MAPS).toList()) {
             final Response r = Context.mayChangeSomething(p) ? null : c.page(p);
-            if (r != null && r.status() == 200 && !r.isHtml() && SOURCES.matcher(r.text()).find()) {
+            if (r != null && r.status() == 200 && !r.isHtml() && SOURCES.matcher(r.words()).find()) {
                 c.find("web.source-map", Severity.LOW, "The sources of the site's scripts can be read", r.url(), "",
                         "Do not publish source maps (.map): they hold the original files with their names and comments.");
             }
         }
         for (Response r : c.pages()) {
-            if (r.isText() && names(r.isHtml() ? content(r) : r.text())) {
+            if (r.isText() && names(r.isHtml() ? content(r) : r.words())) {
                 c.find("web.local-path", r.isHtml() ? Severity.LOW : Severity.MEDIUM, "A path on someone's computer shows a user name", r.url(), "",
                         "Remove it, or build the site under a path that names no one.");
             }
@@ -87,7 +95,7 @@ public final class Paths implements Check {
 
     /** What a page says, without its links: "/home/news/" may be an address of the site. */
     static String content(Response r) {
-        final Document d = Jsoup.parse(r.text());
+        final Document d = Jsoup.parse(r.words());
         final StringBuilder b = new StringBuilder(d.wholeText());
         for (Element e : d.select("script, style")) {
             b.append('\n').append(e.data());

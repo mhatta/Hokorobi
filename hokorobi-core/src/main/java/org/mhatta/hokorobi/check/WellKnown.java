@@ -30,7 +30,7 @@ public final class WellKnown implements Check {
             if (r == null || r.status() != 200 || r.isHtml()) {
                 continue;
             }
-            final Matcher m = f.address().matcher(r.text());
+            final Matcher m = f.address().matcher(r.words());
             for (int i = 0; i < 100 && m.find(); i++) {
                 final String a = m.group(1).replace("\\/", "/");
                 Clearnet.name(c, r.url(), Clearnet.host(r.url(), a.contains("//") ? a : "//" + a), "an address in it");

@@ -17,7 +17,6 @@ import org.mhatta.hokorobi.http.Response;
  * the second under its name.
  */
 public final class Comparison {
-    private static final String UNKNOWN_HOST = "hokorobi.invalid";
     private static final long NOT_OFF_MILLIS = 2_000;
 
     private final Traits one;
@@ -134,7 +133,7 @@ public final class Comparison {
         }
         // Not as the end of another name, nor as the beginning
         final java.util.regex.Pattern name = java.util.regex.Pattern.compile("(?i)(?<![\\w-])" + java.util.regex.Pattern.quote(host) + "(?![\\w-]|\\.\\w)");
-        for (Response r : from.pages) {
+        for (Response r : from.answers) {
             final StringBuilder headers = new StringBuilder();
             r.headers().forEach(h -> headers.append(h.getValue()).append('\n'));
             final boolean header = name.matcher(headers).find();
@@ -156,10 +155,8 @@ public final class Comparison {
         }
         for (Map.Entry<HttpClient, Response> e : asked.fronts.entrySet()) {
             final Response r;
-            final Response unknown;
             try {
                 r = e.getKey().get("/", Crawler.MAX_TEXT, host);
-                unknown = e.getKey().get("/", Crawler.MAX_TEXT, UNKNOWN_HOST);
             } catch (java.io.EOFException x) {
                 continue; // it hangs up on names that it does not know
             } catch (LimitedTransport.TimeUp x) {
@@ -169,8 +166,8 @@ public final class Comparison {
                 report.failed("whether " + e.getKey().base() + " shows the other site: " + x.getMessage());
                 continue;
             }
-            if (like(r, e.getValue()) || like(r, unknown)) {
-                continue; // it answers every name alike
+            if (like(r, e.getValue())) {
+                continue; // its own page, whatever the name
             }
             final boolean leads = r.isRedirect() && Links.location(r) != null && host.equalsIgnoreCase(Hosts.of(Links.location(r)));
             if (leads || wanted.fronts.values().stream().anyMatch(w -> like(r, w))) {

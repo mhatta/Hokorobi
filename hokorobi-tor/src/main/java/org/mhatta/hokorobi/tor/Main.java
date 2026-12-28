@@ -136,10 +136,15 @@ public final class Main {
         if (a.local != null) {
             throw new IOException("a server on this machine needs no token");
         }
+        final Ownership ownership = ownership(a);
+        if (a.pathOnly) {
+            out.println(ownership.path(a.site()));
+            return;
+        }
         System.err.println("Put this line in a file that the site serves as");
-        System.err.println("  " + (a.onion != null ? "http://" : "https://") + a.site() + Ownership.PATH);
+        System.err.println("  " + (a.onion != null ? "http://" : "https://") + a.site() + ownership.path(a.site()));
         System.err.println("and delete it after the " + (a.onion != null ? "scan." : "comparison."));
-        out.println(ownership(a).code(a.site()));
+        out.println(ownership.code(a.site()));
     }
 
     private static Report audit(Arguments a) throws NoScanException {
@@ -191,7 +196,7 @@ public final class Main {
         if (site.keyDir) {
             r.notChecked("who runs " + name + ": --key-dir was taken for it, not a token");
         } else if (!s.isProven(webs, ownership)) {
-            throw new NoScanException(name + " has no valid token at " + Ownership.PATH + ": run \"hokorobi token " + name + "\" first."
+            throw new NoScanException(name + " has no valid token at " + ownership.path(name) + ": run \"hokorobi token " + name + "\" first."
                     + "  A comparison is for sites that are both yours");
         }
         return s.traits(webs, a.sshPorts, r);

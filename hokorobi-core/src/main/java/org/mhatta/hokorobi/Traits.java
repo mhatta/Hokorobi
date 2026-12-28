@@ -41,7 +41,8 @@ public final class Traits {
     private final Map<Kind, Map<String, String>> values = new LinkedHashMap<>();
     /** The front page of each web server. */
     final Map<HttpClient, Response> fronts = new LinkedHashMap<>();
-    final List<Response> pages = new ArrayList<>();
+    /** Errors and redirects too. */
+    final List<Response> answers = new ArrayList<>();
     final Transport transport;
     Clock.Offset offset;
 
@@ -116,8 +117,9 @@ public final class Traits {
                 }
             }
         }
+        int common = 0;
+        answers.addAll(all);
         for (Response r : c.pages()) {
-            pages.add(r);
             final String where = r.url().toString();
             for (Contacts.Item i : Contacts.of(r)) {
                 add(Kind.CONTACT, i.kind() + "\n" + i.value(), where);
@@ -131,7 +133,9 @@ public final class Traits {
                 final String h = hash(r.body());
                 if (icons.contains(where)) {
                     add(Kind.FAVICON, h, where);
-                } else if (!Paths.LIBRARY.matcher(r.url().getRawPath()).find()) {
+                } else if (Paths.isCommon(r.url().getRawPath())) {
+                    common++;
+                } else {
                     add(Kind.FILE, h, where);
                     final String time = r.header("Last-Modified");
                     if (time != null || r.header("ETag") != null) {
@@ -139,6 +143,9 @@ public final class Traits {
                     }
                 }
             }
+        }
+        if (common > 0) {
+            c.report().notChecked(common + " file(s) of " + c.site().http().base() + " that many sites have, such as libraries, are not compared");
         }
         final Clock.Offset o = Clock.offset(all);
         offset = o != null && (offset == null || o.to() - o.from() < offset.to() - offset.from()) ? o : offset;
@@ -197,10 +204,14 @@ public final class Traits {
                     found.add(k);
                 }
             } catch (Transport.ConnectFailure e) {
-                if (!open) {
+                if (!open && e.kind() != Transport.ConnectFailure.Kind.UNREACHABLE) {
                     return false;
                 }
                 failure = e.getMessage();
+                if (!open) {
+                    open = true; // for all that is known
+                    break;
+                }
             } catch (IOException e) {
                 failure = e.getMessage();
                 if (found.isEmpty() && kind.equals(SshHostKey.KINDS.get(0)) && "the server does not speak SSH".equals(failure)) {

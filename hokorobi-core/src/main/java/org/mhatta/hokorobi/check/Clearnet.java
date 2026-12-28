@@ -55,7 +55,7 @@ public final class Clearnet implements Check {
 
     /** The analytics and advertising IDs in a text. */
     public static List<String> analytics(Response r) {
-        return ANALYTICS.matcher(r.text()).results().map(m -> m.group(1) != null ? m.group(1) : m.group(2)).distinct().toList();
+        return ANALYTICS.matcher(r.words()).results().map(m -> m.group(1) != null ? m.group(1) : m.group(2)).distinct().toList();
     }
 
     static void name(Context c, URI where, String host, String evidence) {
@@ -81,7 +81,7 @@ public final class Clearnet implements Check {
         if (!r.isHtml()) {
             return;
         }
-        final Document d = Jsoup.parse(r.text());
+        final Document d = Jsoup.parse(r.words());
         for (Element e : d.select("link[rel~=(?i)^(canonical|shortlink|pingback|edituri|alternate|search)$][href], base[href]")) {
             final String rel = Text.lower(e.attr("rel"));
             // Other languages and formats of the page: of a feed, the address is the site's

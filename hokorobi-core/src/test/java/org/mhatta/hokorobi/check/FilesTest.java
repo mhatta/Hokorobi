@@ -36,6 +36,12 @@ public class FilesTest {
         assertEquals("the position where it was taken (GPS), the program that wrote it, the time it was made", what(Video.mp4(file("position.mp4"))));
         assertTrue(what(Video.mp4(file("tags.mp4"))), what(Video.mp4(file("tags.mp4"))).contains("GPS"));
         assertEquals("", what(Video.mp4(file("clean.mp4"))));
+        // The value, not the names of the boxes around it, nor what stands in the next one
+        final String box = "\0\0\0\34\u00A9too\0\0\0\24data\0\0\0\1\0\0\0\0Lavf\0\0\0\55\u00A9nam\0\0\0\45data\0\0\0\1\0\0\0\0Hanako Yamada at home";
+        assertEquals("[Lavf]", values("moov" + box));
+        assertEquals("[]", values("moov" + box.replace("Lavf", "\0\0\0\0")));
+        assertEquals("[Lavf]", values("moov\0\0\0\20\u00A9swr\0\4\25\u00C7Lavf"));
+        assertTrue(values(new String(file("position.mp4"), StandardCharsets.ISO_8859_1)).startsWith("[Lavf6"));
         assertTrue(Video.isWebm(file("tags.webm")));
         assertEquals("the name of its author, the position where it was taken (GPS), the program that wrote it, the time it was made",
                 what(Video.webm(file("tags.webm"))));
@@ -49,6 +55,10 @@ public class FilesTest {
                 Video.webm(Arrays.copyOf(b, i));
             }
         }
+    }
+
+    private static String values(String mp4) {
+        return Video.mp4(mp4.getBytes(StandardCharsets.ISO_8859_1)).stream().map(Metadata.Item::value).filter(v -> !v.isEmpty()).toList().toString();
     }
 
     static byte[] docx(String core, byte[] image) throws IOException {
