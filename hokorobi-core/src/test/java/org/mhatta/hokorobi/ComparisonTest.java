@@ -93,7 +93,7 @@ public class ComparisonTest {
                 s.put("/i.png", "Content-Type: image/png\r\nLast-Modified: Mon, 28 Dec 2026 01:02:03 GMT\r\n", bytes(500, 2));
             }
             final Report r = compare(a, b);
-            assertEquals(TextReport.of(r), "[HIGH same.analytics-id, LOW same.header, LOW same.title, MEDIUM same.contact, MEDIUM same.favicon,"
+            assertEquals(TextReport.of(r), "[HIGH same.analytics-id, INFO onion-location.announced, LOW onion-location.no-https, LOW same.header, LOW same.title, MEDIUM same.contact, MEDIUM same.favicon,"
                     + " MEDIUM same.file-time, MEDIUM same.link, MEDIUM same.text]", ids(r));
             assertFalse(TextReport.of(r).contains("hanako@"));
             // The same file, of another time
@@ -296,5 +296,41 @@ public class ComparisonTest {
             a.otherHost(ONION, TestSite.answer("403 Forbidden", "Content-Type: text/html\r\n", "<title>403 Forbidden</title>!".getBytes(StandardCharsets.UTF_8)));
             assertEquals("[MEDIUM same.favicon]", ids(compare(a, b)));
         }
+    }
+
+    private static final String V3 = "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion";
+    private static final String OTHER = "2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion";
+
+    private static String located(String clear, String headers, String page) throws IOException {
+        try (TestSite a = new TestSite(0); TestSite b = new TestSite(0)) {
+            a.html("/", "<title>Shop</title>");
+            b.put("/", "Content-Type: text/html\r\n" + headers, ("<title>Me</title>" + page).getBytes(StandardCharsets.UTF_8));
+            final Report r = new Report("x");
+            final Traits t = read(V3, a.port(), r);
+            Comparison.run(t, read(clear, b.port(), r), r);
+            // One way round or the other
+            final Report q = new Report("x");
+            Comparison.run(read(clear, b.port(), q), read(V3, a.port(), q), q);
+            assertEquals(ids(r), ids(q));
+            return ids(r);
+        }
+    }
+
+    @Test
+    public void onionLocation() throws Exception {
+        final String announced = "[INFO onion-location.announced, LOW onion-location.no-https, MEDIUM same.link]";
+        assertEquals(announced, located(CLEAR, "Onion-Location: http://" + V3 + "/\r\n", ""));
+        assertEquals(announced, located(CLEAR, "Onion-Location: http://www." + V3.toUpperCase(java.util.Locale.ROOT) + "/x\r\n", ""));
+        assertEquals(announced, located(CLEAR, "", "<meta http-equiv=Onion-Location content='http://" + V3 + "/'>"));
+        // A copy on this machine has no HTTPS
+        assertEquals("[INFO onion-location.announced, MEDIUM same.link]", located("127.0.0.1", "Onion-Location: http://" + V3 + "/\r\n", ""));
+        assertEquals("[MEDIUM onion-location.other]", located(CLEAR, "Onion-Location: http://" + OTHER + "/\r\n", ""));
+        assertEquals("[MEDIUM onion-location.other]", located(CLEAR, "", "<meta http-equiv=onion-location content='http://" + OTHER + "/'>"));
+        for (String no : List.of("http://expyuzz4wqqyqhjn.onion/", "/shop", V3.substring(3), "https://www.example.org/", "http://[/", "mailto:a@b", "")) {
+            assertEquals(no, "[LOW onion-location.invalid]", located(CLEAR, "Onion-Location: " + no + "\r\n", ""));
+        }
+        assertEquals("[]", located(CLEAR, "", "<p>onion-location</p>"));
+        // Of another onion service: Tor Browser does not look at it
+        assertEquals("[]", located(OTHER, "Onion-Location: http://" + OTHER + "/\r\n", ""));
     }
 }

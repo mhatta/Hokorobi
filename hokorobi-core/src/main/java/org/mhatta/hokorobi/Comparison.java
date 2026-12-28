@@ -1,10 +1,14 @@
 package org.mhatta.hokorobi;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 import org.jsoup.Jsoup;
 import org.mhatta.hokorobi.Traits.Kind;
@@ -18,6 +22,9 @@ import org.mhatta.hokorobi.http.Response;
  */
 public final class Comparison {
     private static final long NOT_OFF_MILLIS = 2_000;
+
+    /* Of version 3: the last letter stands for the version */
+    private static final Pattern ONION = Pattern.compile("(?:[a-z0-9_-]{1,63}\\.){0,5}[a-z2-7]{55}d\\.onion");
 
     private final Traits one;
     private final Traits other;
@@ -68,6 +75,8 @@ public final class Comparison {
         clock();
         names(one, other);
         names(other, one);
+        onionLocation(one, other);
+        onionLocation(other, one);
         hosts(one, other);
         hosts(other, one);
     }
@@ -132,7 +141,7 @@ public final class Comparison {
             return;
         }
         // Not as the end of another name, nor as the beginning
-        final java.util.regex.Pattern name = java.util.regex.Pattern.compile("(?i)(?<![\\w-])" + java.util.regex.Pattern.quote(host) + "(?![\\w-]|\\.\\w)");
+        final Pattern name = Pattern.compile("(?i)(?<![\\w-])" + Pattern.quote(host) + "(?![\\w-]|\\.\\w)");
         for (Response r : from.answers) {
             final StringBuilder headers = new StringBuilder();
             r.headers().forEach(h -> headers.append(h.getValue()).append('\n'));
@@ -142,6 +151,65 @@ public final class Comparison {
                         "If everyone may know that the two belong together, this is fine, and so is the rest of this report.  If not, remove it.");
             }
         }
+    }
+
+    /*
+     * Where a clearnet site sends the visitors of Tor Browser.  That it names
+     * the onion service lowers nothing else in the report: on the way through
+     * an exit relay, whose answer is not checked, the header may be a forgery.
+     */
+    private void onionLocation(Traits from, Traits to) {
+        final String onion = Text.lower(to.host());
+        if (!onion.endsWith(".onion") || Text.lower(from.host()).endsWith(".onion")) {
+            return;
+        }
+        String right = null;
+        boolean secure = Hosts.isLoopback(from.host()); // a copy on this machine need not have HTTPS
+        for (Response r : from.answers) {
+            for (String value : onionLocations(r)) {
+                final URI u;
+                try {
+                    u = Links.resolve(r.url(), value);
+                } catch (URISyntaxException e) {
+                    notAnOnion(r, value);
+                    continue;
+                }
+                final String host = u == null || Hosts.of(u) == null || !Text.lower(u.getScheme()).startsWith("http") ? "" : Text.lower(Hosts.of(u));
+                if (host.equals(onion) || host.endsWith("." + onion) || onion.endsWith("." + host) && ONION.matcher(host).matches()) {
+                    right = right == null ? r.url().toString() : right;
+                    secure |= "https".equalsIgnoreCase(r.url().getScheme());
+                } else if (ONION.matcher(host).matches()) {
+                    add("onion-location.other", Severity.MEDIUM, "The clearnet site sends visitors of Tor Browser to another onion address",
+                            r.url().toString(), host, "If it is an old address of yours, or a second one, correct the Onion-Location or leave it."
+                                    + "  If you do not know it, someone may have changed the site to lead visitors to a copy of yours.");
+                } else {
+                    notAnOnion(r, value);
+                }
+            }
+        }
+        if (right != null) {
+            add("onion-location.announced", Severity.INFO, "The clearnet site announces the onion service", right, "",
+                    "Nothing, if you mean it: then everyone may know that the two belong together, and what they have in common tells nothing new."
+                            + "  Else remove the Onion-Location.");
+            if (!secure) {
+                add("onion-location.no-https", Severity.LOW, "The Onion-Location was seen without HTTPS only", right, "",
+                        "Send it over HTTPS: Tor Browser passes over the others, and on the way someone could write another address into it.");
+            }
+        }
+    }
+
+    private void notAnOnion(Response r, String value) {
+        add("onion-location.invalid", Severity.LOW, "The Onion-Location of the clearnet site is not the address of an onion service",
+                r.url().toString(), value, "Give the whole address: http://, 56 letters and digits, and .onion.  Those with 16 are of version 2, which is gone.");
+    }
+
+    private static List<String> onionLocations(Response r) {
+        final List<String> l = new ArrayList<>();
+        r.headers("Onion-Location").forEach(v -> l.add(Links.header(v).strip()));
+        if (r.isHtml()) {
+            Jsoup.parse(r.words()).select("meta[http-equiv~=(?i)^onion-location$][content]").forEach(e -> l.add(e.attr("content").strip()));
+        }
+        return l;
     }
 
     /*

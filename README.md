@@ -233,6 +233,9 @@ the onion address, but treat it as something to keep to yourself.
 | `same.clock` | clocks that are wrong by the same time |
 | `same.host` | the server of the onion service shows the other site if asked for its name |
 | `same.link` | one site names the other |
+| `onion-location.other`, `onion-location.invalid` | the clearnet site's `Onion-Location` leads to another onion address, or to none |
+| `onion-location.no-https` | it was seen without HTTPS only, where Tor Browser passes over it |
+| `onion-location.announced` | for information: the clearnet site announces the onion service |
 
 ### Audit
 
