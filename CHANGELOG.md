@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+New:
+
+- A scan reads the scripts of a site for clearnet addresses: those that they go
+  to or are set to (`web.clearnet-script`), STUN and TURN servers
+  (`web.webrtc-server`) and, for information, others (`web.script-address`).
+- `hokorobi compare` checks where the `Onion-Location` of the clearnet site
+  leads: to this onion service, to another one, or to no onion address at all.
+- The report has the number of introduction points, the lifetime of the
+  descriptor and the effort of the proof of work, and says if the service has
+  few or many introduction points or asks for proof of work at the moment.
+
 ## 0.4.0 (2026-12-29)
 
 Tells what ties an onion service to another site of the same operator, and
