@@ -29,7 +29,7 @@ public class AccessRulesTest {
 
     private String found(String id) throws Exception {
         final Report r = new Report("x");
-        Audit.run(new Audit.Settings(folder.getRoot().toPath(), List.of(), List.of(), List.of()), r);
+        Audit.run(new Audit.Settings(folder.getRoot().toPath(), List.of(), List.of(), List.of(), List.of()), r);
         return r.groups().stream().filter(g -> g.finding().id().equals(id)).map(g -> g.finding().severity().name()).findFirst().orElse("");
     }
 

@@ -58,6 +58,25 @@ abstract class WebServer {
                 : sites.stream().filter(s -> s.listens().stream().anyMatch(l -> l.matches(port) && !isPublicOnly(l))).toList();
     }
 
+    /* As above.  An I2P tunnel may ask for the same name whatever the visitor wrote: then there is only the site with that name, or the first */
+    private List<Site> sitesAt(int port, Reach r) {
+        final List<Site> all = sitesAt(port);
+        final Set<String> asked = r.hosts(port);
+        if (asked == null || all.size() < 2 || all.stream().flatMap(s -> s.names().stream()).anyMatch(n -> !n.matches("[A-Za-z0-9._-]*"))) {
+            return all;
+        }
+        final Set<Site> l = new LinkedHashSet<>();
+        for (String host : asked) {
+            l.add(all.stream().filter(s -> s.names().stream().anyMatch(host::equalsIgnoreCase)).findFirst()
+                    .orElseGet(() -> first(all, port)));
+        }
+        return List.copyOf(l);
+    }
+
+    private static Site first(List<Site> at, int port) {
+        return at.stream().filter(s -> s.listens().stream().anyMatch(l -> l.matches(port) && l.isDefault())).findFirst().orElse(at.get(0));
+    }
+
     private static boolean isPublicOnly(Listen l) {
         return l.address().range() == Address.Range.PUBLIC;
     }
@@ -65,7 +84,7 @@ abstract class WebServer {
     /** All sites that a visitor may ask for. */
     Set<Site> reached(Reach r) {
         final Set<Site> l = new LinkedHashSet<>();
-        r.ports.forEach(p -> l.addAll(sitesAt(p)));
+        r.ports.forEach(p -> l.addAll(sitesAt(p, r)));
         for (Site s : sites) {
             if (s.listens().stream().anyMatch(x -> x.socket() != null && r.sockets.contains(x.socket()))) {
                 l.add(s);
@@ -93,13 +112,12 @@ abstract class WebServer {
 
     void checkSharedPorts(Reach r) {
         for (int port : r.ports) {
-            final List<Site> at = sitesAt(port);
+            final List<Site> at = sitesAt(port, r);
             final List<String> names = at.stream().flatMap(s -> s.names().stream()).filter(WebServer::isClearnetName).distinct().toList();
             if (names.isEmpty()) {
                 continue;
             }
-            final Site first = at.stream().filter(s -> s.listens().stream().anyMatch(l -> l.matches(port) && l.isDefault()))
-                    .findFirst().orElse(at.get(0));
+            final Site first = first(at, port);
             final boolean isFirst = first.names().stream().anyMatch(WebServer::isClearnetName);
             final String seen = "port " + port + ": " + String.join(", ", names.subList(0, Math.min(5, names.size())))
                     + (names.size() > 5 ? " and " + (names.size() - 5) + " more" : "");

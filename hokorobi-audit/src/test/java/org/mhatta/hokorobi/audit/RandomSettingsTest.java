@@ -31,6 +31,13 @@ public class RandomSettingsTest {
         FILES.put("etc/grafana/grafana.ini", "[server]\nhttp_port = 81\n[auth.proxy]\nenabled = true\n");
         FILES.put("etc/nftables.conf", "table a { chain o { type filter hook output priority 0; policy drop; } }\n");
         FILES.put("etc/passwd", "a:x:33:33::/:\n");
+        FILES.put("var/lib/i2p/i2p-config/i2ptunnel.config", "tunnel.0.type=server\ntunnel.0.targetHost=::1\ntunnel.0.targetPort=80\ntunnel.0.privKeyFile=a.dat\n"
+                + "tunnel.1.type=httpserver\ntunnel.1.targetHost=127.0.0.1\ntunnel.1.targetPort=82\ntunnel.1.spoofedHost=a.example.org\ntunnel.1.option.targetForPort.443=a:1\n");
+        FILES.put("var/lib/i2p/i2p-config/clients.config", "clientApp.0.main=net.i2p.router.web.RouterConsoleRunner\nclientApp.0.args=7657 ::1,0.0.0.0 -s 81 ./a/\n"
+                + "clientApp.1.main=net.i2p.sam.SAMBridge\nclientApp.1.args=sam.keys 0.0.0.0 80 a=b\n");
+        FILES.put("var/lib/i2p/i2p-config/a.dat", "k".repeat(700));
+        FILES.put("etc/i2pd/i2pd.conf", "sam.address = ::\ndatadir = /var/lib/i2pd\n[http]\naddress = 0.0.0.0\nport = 80\nauth = true\n");
+        FILES.put("etc/i2pd/tunnels.conf", "[a]\ntype = http\nhost = 127.0.0.1\nport = 80\nkeys = a.dat\nhostoverride = a.example.org\n[b]\ntype = client\naddress = ::\nport = 81\n");
         FILES.put("proc/net/tcp", "  0: 0100007F:0050 00000000:0000 0A 0:0 0:0 0 33 0 1\n  1: 0501A8C0:9C40 057100CB:01BB 01 0:0 0:0 0 33 0 1\n");
         FILES.put("proc/1/cmdline", "/usr/sbin/sshd\0-f\0/etc/ssh/sshd_config\0");
         FILES.put("var/www/.htaccess", "Require local\n");
@@ -51,7 +58,7 @@ public class RandomSettingsTest {
             }
             final Report r = new Report("x");
             try {
-                Audit.run(new Audit.Settings(folder.getRoot().toPath(), List.of(), List.of(80), List.of()), r);
+                Audit.run(new Audit.Settings(folder.getRoot().toPath(), List.of(), List.of(80), List.of(), List.of()), r);
                 new Known(JsonReport.of(r), List.of());
             } catch (Audit.NoServiceException e) {
                 throw new AssertionError("a port was given", e);

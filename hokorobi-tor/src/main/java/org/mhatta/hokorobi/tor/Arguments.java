@@ -4,11 +4,15 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -21,21 +25,23 @@ import org.mhatta.hokorobi.Options;
 import org.mhatta.hokorobi.Severity;
 import org.mhatta.hokorobi.Text;
 import org.mhatta.hokorobi.audit.Audit;
+import org.mhatta.hokorobi.i2p.SamTransport;
 
 /** The command line. */
 final class Arguments {
     static final String USAGE = """
-            Usage: hokorobi token [--path] ADDRESS.onion
-                   hokorobi scan [options] ADDRESS.onion
+            Usage: hokorobi token [--path] ADDRESS.onion | ADDRESS.i2p
+                   hokorobi scan [options] ADDRESS.onion | ADDRESS.i2p
                    hokorobi scan [options] http://127.0.0.1:PORT
                    hokorobi audit [options]
                    hokorobi compare [options] ADDRESS.onion www.example.org
                    hokorobi --version
 
-            Looks for mistakes that give away who or where an onion service is.  For the
-            services you run: "token" prints a file to put on the site, and "scan" checks
-            for it before anything else.  A server on this machine is reached directly,
-            without Tor and without the file.  "audit" runs on the server, best as root, and
+            Looks for mistakes that give away who or where an onion service or an I2P site is.
+            For the services you run: "token" prints a file to put on the site, and "scan"
+            checks for it before anything else.  A server on this machine is reached directly,
+            without Tor and without the file.  An I2P site is reached through an I2P router that
+            is running.  "audit" runs on the server, best as root, and
             reads its settings: it finds what no visitor can see, and connects to nothing.
             "compare" reads two sites of yours, and tells what ties them together.  Both must
             have their token; the clearnet site is reached over Tor as well.  Its token goes to
@@ -49,8 +55,8 @@ final class Arguments {
               --key-dir DIR            in place of the token: the service's directory on its
                                        server (HiddenServiceDir), of which only the file
                                        "hostname" is read.  The address may then be left out
-              --without-token          scan an onion service that has no token: only one you
-                                       run, or whose operator agreed; the report says so
+              --without-token          scan a service that has no token: only one you run, or
+                                       whose operator agreed; the report says so
               --client-auth-file FILE  the key for a service with client authorization
                                        (an .auth_private file as tor's)
 
@@ -64,10 +70,15 @@ final class Arguments {
               --timeout SECONDS        for each connection and each answer (60)
               --max-minutes N          for the whole scan, without the start of Tor (60)
 
+            For an I2P site
+              --sam ADDRESS:PORT       the SAM bridge of the I2P router (127.0.0.1:7656)
+
             For the audit
               --torrc FILE             tor's settings, if not in the usual place; may be repeated
-              --service-ports N,N,...  if tor runs on another machine: the ports of this one
-                                       that the service leads to
+              --i2p-dir DIR            the settings of an I2P router (Java I2P or i2pd), if not
+                                       in the usual place; may be repeated
+              --service-ports N,N,...  if tor or the I2P router runs on another machine: the
+                                       ports of this one that the service leads to
               --search DIR             look for copies of the service's key here too; may be
                                        repeated
               --root DIR               audit a copy of a server's files under this directory
@@ -105,8 +116,8 @@ final class Arguments {
 
     enum Command { HELP, VERSION, TOKEN, SCAN, AUDIT, COMPARE }
 
-    private static final Set<String> FOR_AUDIT_ONLY = Set.of("--torrc", "--service-ports", "--search", "--root");
-    private static final Set<String> FOR_AUDIT = Set.of("--torrc", "--service-ports", "--search", "--root", "--secrets-file", "--format",
+    private static final Set<String> FOR_AUDIT_ONLY = Set.of("--torrc", "--i2p-dir", "--service-ports", "--search", "--root");
+    private static final Set<String> FOR_AUDIT = Set.of("--torrc", "--i2p-dir", "--service-ports", "--search", "--root", "--secrets-file", "--format",
             "--save", "--baseline", "--accept-file", "--fail-on", "--allow-incomplete");
 
     /* "ADDR:descriptor:x25519:KEY", as in tor's ClientOnionAuthDir */
@@ -115,6 +126,10 @@ final class Arguments {
     Command command = Command.HELP;
     /** An onion address, or null for a server on this machine and a clearnet site. */
     String onion;
+    /** The address of an I2P site, or null. */
+    String i2p;
+    /** Where the router to it listens. */
+    InetSocketAddress sam = new InetSocketAddress(InetAddress.getLoopbackAddress(), SamTransport.DEFAULT_PORT);
     URI local;
     /** The name of a clearnet site, or null. */
     String clearnet;
@@ -172,6 +187,8 @@ final class Arguments {
         Path root = Path.of("/");
         final List<String> torrc = new ArrayList<>();
         final List<String> search = new ArrayList<>();
+        final List<String> i2pDirs = new ArrayList<>();
+        final Set<String> given = new HashSet<>();
         List<Integer> servicePorts = List.of();
         for (int i = 1; i < args.length; i++) {
             final String o = args[i];
@@ -182,6 +199,7 @@ final class Arguments {
                 targets.add(o);
                 continue;
             }
+            given.add(o);
             if (a.command == Command.AUDIT ? !FOR_AUDIT.contains(o) : FOR_AUDIT_ONLY.contains(o)) {
                 throw new UsageException(o + " is no option for " + args[0]);
             }
@@ -242,6 +260,8 @@ final class Arguments {
                     }
                 }
                 case "--torrc" -> torrc.add(absolute(o, v));
+                case "--i2p-dir" -> i2pDirs.add(absolute(o, v).replaceFirst("(?<=.)/+$", ""));
+                case "--sam" -> a.sam = sam(v);
                 case "--search" -> search.add(absolute(o, v));
                 case "--service-ports" -> servicePorts = ports(v);
                 case "--root" -> {
@@ -255,7 +275,7 @@ final class Arguments {
             }
         }
         if (a.command == Command.AUDIT) {
-            a.audit = new Audit.Settings(root, torrc, servicePorts, search);
+            a.audit = new Audit.Settings(root, torrc, servicePorts, search, i2pDirs);
             a.options = new Options(pages, files, timeout, minutes, ports, secrets);
             writable(a.save);
             a.known = known(baseline, accepted, a.save, a.name());
@@ -298,6 +318,16 @@ final class Arguments {
                 a.keyDir = true;
             }
         }
+        if (a.i2p == null && given.contains("--sam")) {
+            throw new UsageException("--sam is for I2P sites");
+        }
+        if (a.i2p != null) {
+            for (String o : List.of("--ports", "--client-auth-file", "--bridges-file", "--key-dir")) {
+                if (given.contains(o)) {
+                    throw new UsageException(o + " is not for I2P sites");
+                }
+            }
+        }
         if (authFile != null) {
             a.clientAuthKey = clientAuthKey(authFile, a.onion);
         }
@@ -336,7 +366,7 @@ final class Arguments {
 
     /** The address of the one site. */
     String site() {
-        return onion != null ? onion : clearnet != null ? clearnet : hostHeader == null ? local.toString() : local + " as " + hostHeader;
+        return onion != null ? onion : i2p != null ? i2p : clearnet != null ? clearnet : hostHeader == null ? local.toString() : local + " as " + hostHeader;
     }
 
     private static String address(String file) throws UsageException {
@@ -434,16 +464,24 @@ final class Arguments {
 
     private void target(String t) throws UsageException {
         String s = Text.lower(t);
-        if (s.startsWith("http://") && s.endsWith(".onion/")) {
-            s = s.substring(7, s.length() - 1);
-        } else if (s.startsWith("http://") && s.endsWith(".onion")) {
-            s = s.substring(7);
+        if (s.matches("http://[^/]*\\.(onion|i2p)/?")) {
+            s = s.substring(7).replace("/", "");
         }
         if (OrchidTransport.isOnion(s)) {
             if (hostHeader != null) {
                 throw new UsageException("--host is for a server on this machine");
             }
             onion = s;
+            return;
+        }
+        if (SamTransport.isI2p(s)) {
+            if (hostHeader != null) {
+                throw new UsageException("--host is for a server on this machine");
+            }
+            if (command == Command.COMPARE) {
+                throw new UsageException("\"compare\" does not take I2P sites yet");
+            }
+            i2p = s;
             return;
         }
         if (s.matches("[a-z2-7]{16}\\.onion")) {
@@ -455,7 +493,7 @@ final class Arguments {
             return;
         }
         if (command == Command.SCAN && ClearnetTransport.isName(name)) {
-            throw new UsageException("a scan is for onion services; to see what ties a clearnet site of yours to one, use \"hokorobi compare\"");
+            throw new UsageException("a scan is for onion services and I2P sites; to see what ties a clearnet site of yours to one, use \"hokorobi compare\"");
         }
         if ((command == Command.SCAN || command == Command.COMPARE) && s.matches("https?://(127\\.0\\.0\\.1|localhost|\\[::1])(:\\d{1,5})?/?")) {
             local = URI.create(s);
@@ -464,7 +502,7 @@ final class Arguments {
             }
             return;
         }
-        throw new UsageException("not a version 3 onion address, nor a server on this machine: " + Text.clean(t, 100));
+        throw new UsageException("not a version 3 onion address, nor that of an I2P site or a server on this machine: " + Text.clean(t, 100));
     }
 
     private static String host(String v) throws UsageException {
@@ -472,6 +510,21 @@ final class Arguments {
             throw new UsageException("--host is a host name");
         }
         return Text.lower(v);
+    }
+
+    /* An address, not a name: looking one up would be a connection of its own */
+    private static InetSocketAddress sam(String v) throws UsageException {
+        final int colon = v.lastIndexOf(':');
+        final String host = colon < 0 ? v : v.substring(0, colon);
+        final int port = colon < 0 ? SamTransport.DEFAULT_PORT : number("the port of --sam", v.substring(colon + 1), 1, 65535);
+        if (!host.matches("localhost|\\d{1,3}(\\.\\d{1,3}){3}|\\[[0-9A-Fa-f:]+]")) {
+            throw new UsageException("--sam is an IP address and a port, as 127.0.0.1:7656");
+        }
+        try {
+            return new InetSocketAddress(host.equals("localhost") ? InetAddress.getLoopbackAddress() : InetAddress.getByName(host), port);
+        } catch (UnknownHostException e) {
+            throw new UsageException("--sam is no address: " + v);
+        }
     }
 
     private static int number(String option, String v, int min, int max) throws UsageException {

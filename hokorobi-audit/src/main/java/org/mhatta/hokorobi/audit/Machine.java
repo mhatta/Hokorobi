@@ -15,13 +15,16 @@ import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
 
 import org.mhatta.hokorobi.Report;
+import org.mhatta.hokorobi.Severity;
 
 /**
  * The files of the server, or of a copy of it under another directory, in
@@ -131,6 +134,71 @@ final class Machine {
     boolean isDirectory(String path) {
         final BasicFileAttributes a = attributes(path);
         return a != null && a.isDirectory();
+    }
+
+    /** Who besides its owner can read a key. */
+    enum Readers {
+        OWNER(null, null),
+        GROUP(Severity.MEDIUM, "A group of users of this machine can read the service's secret key"),
+        ALL(Severity.HIGH, "Every user of this machine can read the service's secret key");
+
+        private final Severity severity;
+        private final String title;
+
+        Readers(Severity severity, String title) {
+            this.severity = severity;
+            this.title = title;
+        }
+
+        Severity severity() {
+            return severity;
+        }
+
+        String title() {
+            return title;
+        }
+    }
+
+    /** Goes by the file and all directories above it.  OWNER if there is no such file, or the report tells why it is not known. */
+    Readers readers(String file) {
+        if (!isFile(file)) {
+            return Readers.OWNER; // not there yet, or reported as unreadable
+        }
+        try {
+            boolean others = true;
+            boolean group = true;
+            for (Path p = real(file).getParent(); p != null && p.startsWith(root); p = p.getParent()) {
+                final Set<PosixFilePermission> m = Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS);
+                others &= m.contains(PosixFilePermission.OTHERS_EXECUTE);
+                group &= m.contains(PosixFilePermission.GROUP_EXECUTE) || m.contains(PosixFilePermission.OTHERS_EXECUTE);
+            }
+            final Set<PosixFilePermission> m = Files.getPosixFilePermissions(real(file), LinkOption.NOFOLLOW_LINKS);
+            return others && m.contains(PosixFilePermission.OTHERS_READ) ? Readers.ALL
+                    : group && m.contains(PosixFilePermission.GROUP_READ) ? Readers.GROUP : Readers.OWNER;
+        } catch (UnsupportedOperationException e) {
+            report.notChecked("who may read the service's directory: this system tells it in another way");
+        } catch (IOException e) {
+            unreadable(file, e);
+        }
+        return Readers.OWNER;
+    }
+
+    /** The first bytes of a file, or null. */
+    byte[] start(String path, int n) {
+        if (!isFile(path)) {
+            return null;
+        }
+        try (InputStream in = Files.newInputStream(real(path), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            return in.readNBytes(n);
+        } catch (IOException e) {
+            unreadable(path, e);
+            return null;
+        }
+    }
+
+    long size(String path) {
+        final BasicFileAttributes a = attributes(path);
+        return a == null ? -1 : a.size();
     }
 
     /** The number of the user who owns a file, or -1. */

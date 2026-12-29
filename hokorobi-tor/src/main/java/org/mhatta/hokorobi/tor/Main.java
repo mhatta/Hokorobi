@@ -22,6 +22,7 @@ import com.subgraph.orchid.logging.Logger;
 
 import org.mhatta.hokorobi.Comparison;
 import org.mhatta.hokorobi.LoopbackTransport;
+import org.mhatta.hokorobi.Network;
 import org.mhatta.hokorobi.Ownership;
 import org.mhatta.hokorobi.Report;
 import org.mhatta.hokorobi.Scanner;
@@ -30,12 +31,16 @@ import org.mhatta.hokorobi.Traits;
 import org.mhatta.hokorobi.Transport;
 import org.mhatta.hokorobi.audit.Audit;
 import org.mhatta.hokorobi.http.HttpClient;
+import org.mhatta.hokorobi.i2p.SamTransport;
+import org.mhatta.hokorobi.i2p.TunnelCheck;
 import org.mhatta.hokorobi.report.JsonReport;
 import org.mhatta.hokorobi.report.TextReport;
 
 /** The command {@code hokorobi}. */
 public final class Main {
     private static final long BOOTSTRAP_MILLIS = 5 * 60 * 1000;
+    /* For a router to build tunnels for us */
+    private static final int SESSION_MILLIS = 5 * 60 * 1000;
 
     /** No scan, and why. */
     static final class NoScanException extends Exception {
@@ -63,7 +68,8 @@ public final class Main {
                 case VERSION -> out.println("hokorobi " + version() + ", Orchid " + Tor.getVersion());
                 case TOKEN -> token(a, out);
                 case SCAN, AUDIT, COMPARE -> {
-                    final Report r = a.audit != null ? audit(a) : a.other != null ? compare(a) : a.local != null ? scanLocal(a) : scanOnion(a);
+                    final Report r = a.audit != null ? audit(a) : a.other != null ? compare(a) : a.local != null ? scanLocal(a)
+                            : a.i2p != null ? scanI2p(a, ownership(a)) : scanOnion(a);
                     out.print(a.json ? JsonReport.of(r, a.known) : TextReport.of(r, a.known));
                     out.flush();
                     if (a.save != null) {
@@ -142,8 +148,8 @@ public final class Main {
             return;
         }
         System.err.println("Put this line in a file that the site serves as");
-        System.err.println("  " + (a.onion != null ? "http://" : "https://") + a.site() + ownership.path(a.site()));
-        System.err.println("and delete it after the " + (a.onion != null ? "scan." : "comparison."));
+        System.err.println("  " + (a.clearnet == null ? "http://" : "https://") + a.site() + ownership.path(a.site()));
+        System.err.println("and delete it after the " + (a.clearnet == null ? "scan." : "comparison."));
         out.println(ownership.code(a.site()));
     }
 
@@ -212,10 +218,56 @@ public final class Main {
         final int port = port(u);
         final LoopbackTransport t = new LoopbackTransport(u.getHost());
         final Report r = new Report(a.name(), a.options.secrets());
-        r.notChecked("ports, and what Tor tells about the service: scan the onion address for those");
+        if (a.hostHeader != null) {
+            r.setNetwork(Network.of(a.hostHeader));
+        }
+        r.notChecked("ports, and what the network tells about the service: scan the onion or I2P address for those");
         final Scanner scanner = new Scanner(t, a.options, Main::progress);
         scanner.scan(List.of(scanner.web(port, tls, a.hostHeader)), r);
         return r;
+    }
+
+    /** Through the router that is running: Hokorobi is no router of its own. */
+    static Report scanI2p(Arguments a, Ownership ownership) throws NoScanException, IOException {
+        progress("asking the I2P router for tunnels, which may take some minutes");
+        final SamTransport open;
+        try {
+            open = new SamTransport(a.sam, a.i2p, SESSION_MILLIS);
+        } catch (IOException e) {
+            throw new NoScanException(e.getMessage());
+        }
+        try (SamTransport t = open) {
+            final Scanner scanner = new Scanner(t, a.options, Main::progress);
+            final Report r = new Report(a.name(), a.options.secrets());
+            r.setNetwork(Network.I2P);
+            final List<HttpClient> webs;
+            progress("looking for web servers");
+            try {
+                webs = scanner.findWebs(r);
+            } catch (IOException e) {
+                throw new NoScanException("the site could not be reached: " + e.getMessage());
+            }
+            if (webs.isEmpty()) {
+                throw new NoScanException("the site has no web server at port 80 or 443");
+            }
+            if (a.withoutToken) {
+                progress("scanning without a token: only for a site you run, or whose operator agreed");
+                r.notChecked("who runs the site: scanned without a token");
+            } else if (!scanner.isProven(webs, ownership)) {
+                throw new NoScanException("the site has no valid token at " + Ownership.PATH + ": run \"hokorobi token " + a.i2p + "\" first");
+            }
+            if (webs.stream().noneMatch(HttpClient::isTls)) {
+                r.notChecked("HTTPS, if the router is i2pd: its SAM bridge does not pass on which port is asked for, and the site's first tunnel answers");
+            }
+            scanner.scan(webs, r);
+            for (HttpClient http : webs) {
+                if (!http.isTls()) {
+                    progress("checking: the tunnel");
+                    TunnelCheck.check(http, r);
+                }
+            }
+            return r;
+        }
     }
 
     private interface WithTor {

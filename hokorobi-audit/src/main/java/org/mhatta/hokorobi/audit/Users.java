@@ -9,6 +9,8 @@ final class Users {
     /* As distributions name the user that tor runs as */
     private static final Set<String> TOR = Set.of("debian-tor", "tor", "_tor", "toranon");
 
+    private static final Set<String> I2P = Set.of("i2psvc", "i2pd", "_i2pd", "i2p");
+
     private final Map<Integer, String> names = new HashMap<>();
 
     Users(Machine machine) {
@@ -24,6 +26,11 @@ final class Users {
     /** The name, or the number if there is none. */
     String name(int uid) {
         return names.getOrDefault(uid, String.valueOf(uid));
+    }
+
+    /** Whether this is a user that a distribution made for an I2P router. */
+    boolean isI2ps(int uid) {
+        return I2P.contains(name(uid));
     }
 
     /** Whether this is a user for tor.  Debian makes one for each instance: "_tor-NAME". */

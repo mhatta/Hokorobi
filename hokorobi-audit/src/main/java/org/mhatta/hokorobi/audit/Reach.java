@@ -1,16 +1,20 @@
 package org.mhatta.hokorobi.audit;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * What a visitor of the onion services gets to: the ports and Unix sockets
- * that tor connects to, and those that a server there passes requests on to.
+ * What a visitor of the onion services and I2P sites gets to: the ports and
+ * Unix sockets that tor and the I2P router connect to, and those that a server there passes requests on to.
  */
 final class Reach {
+    /* Any that an I2P router might take */
+    private static final String UNIQUE = "127.83.142.71";
+
     final Set<Integer> ports = new TreeSet<>();
     final Set<String> sockets = new TreeSet<>();
     /** Visitors come from an address of a private network, which is not known. */
@@ -18,7 +22,40 @@ final class Reach {
     /* As the servers see them */
     private final Map<String, Client> visitors = new TreeMap<>();
 
+    /* The names that tunnels ask for at a port, whatever the visitor wrote; null for the visitor's own */
+    private final Map<Integer, Set<String>> hosts = new TreeMap<>();
+
+    /**
+     * Where an I2P tunnel leads to.
+     *
+     * @param uniqueLocal whether it connects from an address of 127.0.0.0/8 that is another for each visitor
+     * @param host        the name that it asks for, or null for the visitor's own
+     */
+    void add(Torrc.Target t, boolean uniqueLocal, String host) {
+        final int port = t.address().port();
+        if (uniqueLocal && t.address().range() == Address.Range.LOOPBACK && !t.address().host().contains(":")) {
+            ports.add(port);
+            visitors.put(UNIQUE, Client.of(UNIQUE, false));
+        } else {
+            put(t);
+        }
+        hosts.computeIfAbsent(port, p -> new HashSet<>()).add(host);
+    }
+
     void add(Torrc.Target t) {
+        put(t);
+        if (t.address() != null) {
+            hosts.computeIfAbsent(t.address().port(), p -> new HashSet<>()).add(null);
+        }
+    }
+
+    /** The names that visitors get at a port, if the tunnels decide on them; null if a visitor can ask for any. */
+    Set<String> hosts(int port) {
+        final Set<String> l = hosts.get(port);
+        return l == null || l.contains(null) ? null : l;
+    }
+
+    private void put(Torrc.Target t) {
         if (t.socket() != null) {
             sockets.add(t.socket());
             visitors.put("unix:", Client.UNIX);
@@ -109,6 +146,8 @@ final class Reach {
         final Address a = Address.parse(u.replaceFirst("/.*", ""), url.startsWith("https") ? 443 : 80);
         if (a != null && a.range() == Address.Range.LOOPBACK) {
             ports.add(a.port());
+            // A web server may pass the visitor's name on
+            hosts.computeIfAbsent(a.port(), p -> new HashSet<>()).add(null);
             from(a.host());
         }
     }

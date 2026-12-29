@@ -88,7 +88,7 @@ public class AuditTest {
     private Report audit(Integer... servicePorts) {
         final Report r = new Report("test");
         try {
-            Audit.run(new Audit.Settings(root, List.of(), List.of(servicePorts), List.of()), r);
+            Audit.run(new Audit.Settings(root, List.of(), List.of(servicePorts), List.of(), List.of()), r);
         } catch (Audit.NoServiceException e) {
             throw new AssertionError(e.getMessage(), e);
         }
@@ -443,7 +443,7 @@ public class AuditTest {
     public void saysWhenThereIsNothingToAudit() throws IOException {
         file("/etc/tor/torrc", "SocksPort 9050\n");
         try {
-            Audit.run(new Audit.Settings(root, List.of(), List.of(), List.of()), new Report("x"));
+            Audit.run(new Audit.Settings(root, List.of(), List.of(), List.of(), List.of()), new Report("x"));
             fail();
         } catch (Audit.NoServiceException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("--torrc"));

@@ -58,7 +58,7 @@ public final class ChutneyCheck {
         try (TestSite site = TestSite.careless(WEB, onion);
                 ServerSocket ignoredMail = serve(new ServerSocket(MAIL, 5, InetAddress.getLoopbackAddress()), ChutneyCheck::greet);
                 ServerSocket ignoredDrip = serve(new ServerSocket(DRIP, 5, InetAddress.getLoopbackAddress()), HostileServer::drip);
-                ServerSocket ignoredTls = serve(tls(data), ChutneyCheck::page)) {
+                ServerSocket ignoredTls = serve(tls(data, TLS), ChutneyCheck::page)) {
             final TorConfig config = tor.getConfig();
             config.setDataDirectory(data.resolve("tor").toFile());
             config.setEnforceDistinctSubnets(false); // every relay is on 127.0.0.1
@@ -191,11 +191,11 @@ public final class ChutneyCheck {
         }
     }
 
-    private static List<String> places(Report r, String id) {
+    static List<String> places(Report r, String id) {
         return r.groups().stream().filter(g -> g.finding().id().equals(id)).flatMap(g -> g.places().stream()).toList();
     }
 
-    private static void check(String what, boolean ok) {
+    static void check(String what, boolean ok) {
         System.out.println((ok ? "ok: " : "FAILED: ") + what);
         if (!ok) {
             throw new AssertionError(what);
@@ -217,7 +217,7 @@ public final class ChutneyCheck {
         }
     }
 
-    private interface Behaviour {
+    interface Behaviour {
         void answer(Socket s) throws IOException, InterruptedException;
     }
 
@@ -228,23 +228,40 @@ public final class ChutneyCheck {
     }
 
     /* The same page for every path */
-    private static void page(Socket s) throws IOException {
+    static void page(Socket s) throws IOException {
         final BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
-        for (String l = in.readLine(); l != null && !l.isEmpty(); l = in.readLine()) {
-            // the request
+        boolean more = true;
+        while (more) {
+            more = false;
+            String l = in.readLine();
+            if (l == null) {
+                return;
+            }
+            for (; l != null && !l.isEmpty(); l = in.readLine()) {
+                more |= l.equals("Connection: keep-alive");
+            }
+            s.getOutputStream().write(TestSite.answer("200 OK", "Content-Type: text/html\r\n",
+                    "<title>Secure</title>2a01:4f8:1::3".getBytes(StandardCharsets.US_ASCII)));
+            s.getOutputStream().flush();
         }
-        s.getOutputStream().write(TestSite.answer("200 OK", "Content-Type: text/html\r\n",
-                "<title>Secure</title>2a01:4f8:1::3".getBytes(StandardCharsets.US_ASCII)));
-        s.getOutputStream().flush();
     }
 
-    private static ServerSocket serve(ServerSocket server, Behaviour b) {
+    static ServerSocket serve(ServerSocket server, Behaviour b) {
         final Thread t = new Thread(() -> {
             while (!server.isClosed()) {
-                try (Socket s = server.accept()) {
-                    b.answer(s);
-                } catch (IOException | InterruptedException e) {
-                    // the client went away, or the server was closed
+                try {
+                    final Socket s = server.accept();
+                    final Thread one = new Thread(() -> {
+                        try (s) {
+                            b.answer(s);
+                        } catch (IOException | InterruptedException e) {
+                            // the client went away
+                        }
+                    }, "test server connection");
+                    one.setDaemon(true);
+                    one.start();
+                } catch (IOException e) {
+                    // the server was closed
                 }
             }
         }, "test server");
@@ -253,7 +270,7 @@ public final class ChutneyCheck {
         return server;
     }
 
-    private static ServerSocket tls(Path dir) throws Exception {
+    static ServerSocket tls(Path dir, int port) throws Exception {
         final Path store = dir.resolve("keys");
         final Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
                 "-genkeypair", "-keyalg", "EC", "-alias", "x", "-dname", "CN=www.example.com", "-ext", "SAN=dns:www.example.com",
@@ -269,7 +286,7 @@ public final class ChutneyCheck {
         k.init(ks, "changeit".toCharArray());
         final SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(k.getKeyManagers(), null, null);
-        return ctx.getServerSocketFactory().createServerSocket(TLS, 5, InetAddress.getLoopbackAddress());
+        return ctx.getServerSocketFactory().createServerSocket(port, 5, InetAddress.getLoopbackAddress());
     }
 
     private static Path service(File nodes, String name) throws IOException {

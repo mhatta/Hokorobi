@@ -1,10 +1,6 @@
 package org.mhatta.hokorobi.audit;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,18 +10,20 @@ import java.util.TreeSet;
 import java.util.function.Function;
 
 import org.mhatta.hokorobi.Finding;
+import org.mhatta.hokorobi.Network;
 import org.mhatta.hokorobi.Report;
 import org.mhatta.hokorobi.Severity;
 
-/** Looks on the server itself for settings that give an onion service away. */
+/** Looks on the server itself for settings that give an onion service or an I2P site away. */
 public final class Audit {
     /**
      * @param root         where the server's files are: "/", or a copy
      * @param torrc        the settings of tor, or none to look in the usual places
      * @param servicePorts where the service leads to, if tor runs on another machine
      * @param search       directories to look for copies of keys in besides the usual ones
+     * @param i2p          the directories of I2P routers, or none to look in the usual places
      */
-    public record Settings(Path root, List<String> torrc, List<Integer> servicePorts, List<String> search) {}
+    public record Settings(Path root, List<String> torrc, List<Integer> servicePorts, List<String> search, List<String> i2p) {}
 
     /** There is nothing to audit. */
     public static final class NoServiceException extends Exception {
@@ -63,13 +61,19 @@ public final class Audit {
             tors.add(new Torrc(f, defaults(f), machine, report));
         }
         final List<Torrc.Service> services = tors.stream().flatMap(t -> t.services.stream()).toList();
-        if (services.isEmpty() && settings.servicePorts().isEmpty()) {
-            throw new NoServiceException(report.notChecked().isEmpty() ? "no onion service in the torrc of this machine: name the file with"
-                    + " --torrc, or if tor runs on another machine, the ports that it leads to with --service-ports"
-                    : "no onion service found, but not all could be read: " + report.notChecked().get(0));
+        final I2p i2p = new I2p(machine, report, processes, settings.i2p());
+        if (services.isEmpty() && i2p.tunnels().isEmpty() && settings.servicePorts().isEmpty()) {
+            throw new NoServiceException(report.notChecked().isEmpty() ? "no onion service in the torrc of this machine, and no tunnel to a site in the"
+                    + " settings of an I2P router: name them with --torrc or --i2p-dir, or if tor or the router runs on another machine, the ports"
+                    + " that it leads to with --service-ports"
+                    : "no onion service and no I2P site found, but not all could be read: " + report.notChecked().get(0));
         }
         report.count("onion services", services.size());
         services.forEach(s -> s.targets.forEach(reach::add));
+        if (services.isEmpty() && !i2p.tunnels().isEmpty()) {
+            report.setNetwork(Network.I2P);
+        }
+        i2p.addTo(reach);
         for (int p : settings.servicePorts()) {
             reach.ports.add(p);
             reach.privateNetwork = true;
@@ -93,16 +97,19 @@ public final class Audit {
         webs.removeIf(w -> !w.isReached(reach));
         webs.forEach(w -> w.check(reach));
         applications.check(reach, webs);
+        i2p.check(reach, webs);
         final Ssh ssh = new Ssh(machine, report, processes, sockets);
         ssh.check(reach);
         listening(sockets, webs, ssh);
         unknown(sockets, webs, applications, ssh);
-        new Outbound(machine, report, users, sockets).check(tors, webs);
-        keys(services, webs);
+        new Outbound(machine, report, users, sockets).check(tors, i2p, webs);
+        keys(services, i2p, webs);
         if (webs.isEmpty()) {
             report.notChecked("the web server: no Apache or nginx found that the service leads to");
         }
         report.count("tor configurations", tors.size());
+        report.count("I2P routers", i2p.routers());
+        report.count("I2P tunnels to servers", i2p.tunnels().size());
         report.count("web servers", webs.size());
     }
 
@@ -279,36 +286,11 @@ public final class Audit {
             report.notChecked("the directory of a service is not an absolute path: " + s.dir);
             return;
         }
-        if (!machine.isDirectory(s.dir)) {
-            return; // not there yet, or reported as unreadable
+        final Machine.Readers readers = machine.readers(s.dir + "/hs_ed25519_secret_key");
+        if (readers == Machine.Readers.OWNER) {
+            return;
         }
-        final String key = s.dir + "/hs_ed25519_secret_key";
-        try {
-            boolean others = true;
-            boolean group = true;
-            for (Path p = machine.real(s.dir); p != null && p.startsWith(machine.root()); p = p.getParent()) {
-                final Set<PosixFilePermission> m = Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS);
-                others &= m.contains(PosixFilePermission.OTHERS_EXECUTE);
-                group &= m.contains(PosixFilePermission.GROUP_EXECUTE) || m.contains(PosixFilePermission.OTHERS_EXECUTE);
-            }
-            if (!machine.isFile(key)) {
-                return;
-            }
-            final Set<PosixFilePermission> m = Files.getPosixFilePermissions(machine.real(key), LinkOption.NOFOLLOW_LINKS);
-            if (others && m.contains(PosixFilePermission.OTHERS_READ)) {
-                found(s, Severity.HIGH, "Every user of this machine can read the service's secret key");
-            } else if (group && m.contains(PosixFilePermission.GROUP_READ)) {
-                found(s, Severity.MEDIUM, "A group of users of this machine can read the service's secret key");
-            }
-        } catch (UnsupportedOperationException e) {
-            report.notChecked("who may read the service's directory: this system tells it in another way");
-        } catch (IOException e) {
-            machine.unreadable(s.dir, e);
-        }
-    }
-
-    private void found(Torrc.Service s, Severity severity, String title) {
-        report.add(new Finding("torrc.key-permissions", severity, title, s.dir, "",
+        report.add(new Finding("torrc.key-permissions", readers.severity(), readers.title(), s.dir, "",
                 "chmod 700 the directory and 600 the files in it, owned by the user that tor runs as.  Whoever may have copied the key"
                         + " can stand in for the service: if that matters, make a new address."));
     }
@@ -359,14 +341,14 @@ public final class Audit {
         }
     }
 
-    private void keys(List<Torrc.Service> services, List<WebServer> webs) {
+    private void keys(List<Torrc.Service> services, I2p i2p, List<WebServer> webs) {
         final Set<String> roots = new LinkedHashSet<>();
         for (WebServer w : webs) {
             roots.addAll(w instanceof Apache a ? a.roots(reach) : ((Nginx) w).roots(reach));
         }
         final Set<String> own = new LinkedHashSet<>();
         services.forEach(s -> own.add(s.dir));
-        new Copies(machine, report, own, roots, settings.search(),
+        new Copies(machine, report, own, i2p.keys(), roots, settings.search(),
                 webs.stream().filter(w -> w instanceof Apache).map(w -> (Apache) w).findFirst().orElse(null), reach).check();
     }
 }

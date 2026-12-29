@@ -14,6 +14,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -25,7 +26,8 @@ import org.mhatta.hokorobi.Severity;
 /**
  * Copies of the secret keys of onion services, where they should not be: on
  * the site, in backups, in git repositories.  Of a file that could be one, by
- * its size, only the first 32 bytes are read, which are the same in all.
+ * its size, only the first bytes are read, which are the same in all, or for
+ * an I2P site not secret.
  */
 final class Copies {
     private static final byte[] HEADER = "== ed25519v1-secret: type0 ==\0\0\0".getBytes(StandardCharsets.US_ASCII);
@@ -40,9 +42,16 @@ final class Copies {
     private static final int MAX_LINKED = 1000;
     private static final long MAX_INDEX = 512L * 1024 * 1024;
 
+    /* A key of an I2P site has no mark.  It begins with the public part, which tells a copy, and needs no secret to be read */
+    private static final int PUBLIC = 64;
+
+    private record Key(long size, String start) {}
+
     private final Machine machine;
     private final Report report;
     private final Set<Path> own = new HashSet<>();
+    private final Set<Key> i2p = new HashSet<>();
+    private final Set<Path> i2pFiles = new HashSet<>();
     private final Set<Path> served = new LinkedHashSet<>();
     /* Where links in the site lead to.  Is served as well, but perhaps not all that is in it */
     private final Set<Path> linked = new LinkedHashSet<>();
@@ -54,13 +63,17 @@ final class Copies {
     private int unreadable;
     private String firstUnreadable;
 
-    /** @param apache whose .htaccess files count, or null */
-    Copies(Machine machine, Report report, Set<String> own, Set<String> served, List<String> search, Apache apache, Reach reach) {
+    /**
+     * @param i2p    the files with the keys of I2P sites
+     * @param apache whose .htaccess files count, or null
+     */
+    Copies(Machine machine, Report report, Set<String> own, Set<String> i2p, Set<String> served, List<String> search, Apache apache, Reach reach) {
         this.machine = machine;
         this.report = report;
         this.apache = apache;
         this.reach = reach;
         own.stream().filter(p -> p.startsWith("/")).forEach(p -> add(this.own, p));
+        i2p.forEach(this::key);
         served.forEach(p -> add(this.served, p));
         // What was asked for first, then what matters most
         final Set<Path> l = new LinkedHashSet<>();
@@ -74,6 +87,14 @@ final class Copies {
         l.addAll(this.served);
         USUAL.forEach(p -> add(l, p));
         starts.addAll(l);
+    }
+
+    private void key(String file) {
+        final byte[] b = machine.start(file, PUBLIC);
+        if (b != null && b.length == PUBLIC) {
+            i2p.add(new Key(machine.size(file), HexFormat.of().formatHex(b)));
+            add(i2pFiles, file);
+        }
     }
 
     private void add(Set<Path> to, String path) {
@@ -148,6 +169,10 @@ final class Copies {
                 final boolean onSite = isServed(file);
                 key(onSite ? Severity.HIGH : Severity.MEDIUM, onSite ? "The secret key of an onion service lies in a directory that the web server serves"
                         : "There is a copy of the secret key of an onion service", file);
+            } else if (i2p.stream().anyMatch(k -> k.size() == a.size())
+                    && i2p.contains(new Key(a.size(), HexFormat.of().formatHex(start(file, PUBLIC)))) && (isServed(file) || !i2pFiles.contains(file))) {
+                key(isServed(file) ? Severity.HIGH : Severity.MEDIUM, isServed(file) ? "The private key of an I2P site lies in a directory that the web server serves"
+                        : "There is a copy of the private key of an I2P site", file);
             } else if (name.equals("index") && file.getParent().endsWith(".git") && hasKey(file)) {
                 key(Severity.HIGH, "The secret key of an onion service is in a git repository", file.getParent());
             } else if (name.equals(".htaccess") && apache != null && isServed(file)) {

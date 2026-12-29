@@ -35,13 +35,13 @@ final class Outbound {
         this.sockets = sockets;
     }
 
-    void check(List<Torrc> tors, List<WebServer> webs) {
-        connections(tors, webs);
+    void check(List<Torrc> tors, I2p i2p, List<WebServer> webs) {
+        connections(tors, i2p, webs);
         mail();
         firewall(webs);
     }
 
-    private void connections(List<Torrc> tors, List<WebServer> webs) {
+    private void connections(List<Torrc> tors, I2p i2p, List<WebServer> webs) {
         // By the settings and who owns the keys, not by the name of a program, which anyone can choose.
         // tor as root would be root's: not left out, as that is seldom only tor
         final Set<Integer> tor = new HashSet<>();
@@ -57,7 +57,13 @@ final class Outbound {
         for (Sockets.Socket s : sockets.outgoing) {
             final Address.Range to = s.remote().range();
             final String user = users.name(s.uid());
-            if (to != Address.Range.PUBLIC || tor.contains(s.uid()) || users.isTors(s.uid()) || torUsers.contains(user)) {
+            if (to != Address.Range.PUBLIC || tor.contains(s.uid()) || users.isTors(s.uid()) || torUsers.contains(user)
+                    || users.isI2ps(s.uid())) {
+                continue;
+            }
+            // A router that someone runs under their own name
+            if (i2p.users().contains(s.uid())) {
+                report.notChecked("connections of the user " + user + ", who also runs the I2P router");
                 continue;
             }
             found.put(user, webUsers.contains(user) || webUsers.contains(String.valueOf(s.uid())));

@@ -53,6 +53,33 @@ public class ArgumentsTest {
     }
 
     @Test
+    public void takesI2pSites() throws Exception {
+        final String b32 = "a".repeat(52) + ".b32.i2p";
+        final Arguments a = Arguments.parse(new String[] {"scan", "http://Example.i2p/", "--sam", "[::1]:7000"}, DIR);
+        assertEquals("example.i2p", a.i2p);
+        assertEquals("example.i2p", a.name());
+        assertNull(a.onion);
+        assertEquals(7000, a.sam.getPort());
+        assertEquals(b32, Arguments.parse(new String[] {"token", b32}, DIR).site());
+        assertEquals("127.0.0.1:7656", Arguments.parse(new String[] {"scan", b32}, DIR).sam.toString().replaceFirst(".*/", ""));
+        assertEquals("10.0.0.1:7656", Arguments.parse(new String[] {"scan", b32, "--sam", "10.0.0.1"}, DIR).sam.toString().replaceFirst(".*/", ""));
+
+        refused("scan", "short.b32.i2p");
+        refused("scan", "example.i2p.example.org");
+        refused("scan", "--host", "x", b32);
+        refused("scan", "--ports", "22", b32);
+        refused("scan", "--key-dir", "/x", b32);
+        refused("scan", "--sam", "router.example.org:7656", b32);
+        refused("scan", "--sam", "127.0.0.1:0", b32);
+        refused("scan", "--sam", "127.0.0.1:7656", ONION);
+        refused("compare", b32, "www.example.org");
+        refused("scan", "--i2p-dir", "/x", b32);
+
+        assertEquals("[/a, /]", Arguments.parse(new String[] {"audit", "--i2p-dir", "/a/", "--i2p-dir", "/"}, DIR).audit.i2p().toString());
+        refused("audit", "--i2p-dir", "a");
+    }
+
+    @Test
     public void comparesTwoSitesOfOneOperator() throws Exception {
         final Arguments a = Arguments.parse(new String[] {"compare", "https://WWW.example.org/", "--ports", "2222", ONION}, DIR);
         assertEquals(ONION, a.onion);
