@@ -115,4 +115,4 @@ jobs:
           make -C "$RUNNER_TEMP/i2pd" -j"$(nproc)" USE_UPNP=no
 
       - name: Scan the sites of the test network
-        run: UNSHARE="sudo -E unshare -n" tools/i2p/run.sh "$RUNNER_TEMP/i2pd/i2pd"
+        run: UNSHARE="sudo unshare -n" tools/i2p/run.sh "$RUNNER_TEMP/i2pd/i2pd"

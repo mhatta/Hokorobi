@@ -9,7 +9,7 @@
 #
 # The routers get public addresses, as I2P does not take others, in a network
 # namespace of their own: nothing they send leaves it.  Where users may not
-# make one, UNSHARE="sudo -E unshare -n" does it as root.  GRADLE names another
+# make one, UNSHARE="sudo unshare -n" does it as root.  GRADLE names another
 # gradle than ./gradlew.
 set -eu
 
@@ -20,14 +20,17 @@ if [ "${1:-}" != --inside ]; then
     i2pd=$(command -v "${1:-i2pd}") || { echo "$0: no i2pd: ${1:-i2pd}" >&2; exit 2; }
     i2pd=$(cd "$(dirname "$i2pd")" && pwd)/$(basename "$i2pd")
     cd "$project_dir"
-    # There is no way to a repository from inside
+    java=$(command -v "${JAVA_HOME:+$JAVA_HOME/bin/}java") || { echo "$0: no java" >&2; exit 2; }
+    # Gradle has no part in what happens inside: there is no way to a repository
+    # from there, and sudo may leave nothing of the environment
     # shellcheck disable=SC2086
-    ${GRADLE:-./gradlew --no-daemon} :hokorobi-tor:testClasses
+    ${GRADLE:-./gradlew --no-daemon} :hokorobi-tor:i2pClasspath
     # shellcheck disable=SC2086
-    exec ${UNSHARE:-unshare -rn} "$0" --inside "$i2pd"
+    exec ${UNSHARE:-unshare -rn} "$project_dir/tools/i2p/run.sh" --inside "$i2pd" "$java"
 fi
 
 i2pd=$2
+java=$3
 dir=$(mktemp -d "${TMPDIR:-/tmp}/hokorobi-i2p.XXXXXX")
 echo "the routers are in $dir"
 
@@ -117,6 +120,5 @@ for i in $(seq $routers); do kill -9 "$(cat "$dir/$i.pid")"; done
 python3 "$project_dir/tools/i2p/introduce.py" "$dir" $routers
 for i in $(seq $routers); do start "$i"; done
 
-cd "$project_dir"
-# shellcheck disable=SC2086
-${GRADLE:-./gradlew --no-daemon} --offline i2pCheck -Pi2p.routers="$dir"
+# Not with exec: the routers have to be stopped afterwards
+"$java" -cp "$(cat "$project_dir/hokorobi-tor/build/i2p-classpath")" org.mhatta.hokorobi.tor.I2pCheck "$dir"

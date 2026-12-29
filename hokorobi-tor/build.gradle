@@ -45,11 +45,16 @@ tasks.register('chutneyCheck', JavaExec) {
     args = [project.findProperty('chutney.nodes') ?: 'chutney/net/nodes']
 }
 
-// The check against an I2P test network: see tools/i2p/run.sh
-tasks.register('i2pCheck', JavaExec) {
+// For the check against an I2P test network: see tools/i2p/run.sh, which runs it
+// where Gradle has no network and may not find its own files
+tasks.register('i2pClasspath') {
     group = 'verification'
-    description = 'Scans the sites of a running I2P test network (-Pi2p.routers=DIR).'
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'org.mhatta.hokorobi.tor.I2pCheck'
-    args = [project.findProperty('i2p.routers') ?: 'i2p-routers'] + (project.hasProperty('i2p.java') ? ['java'] : [])
+    description = 'Builds the check of the I2P test network, and writes its class path to build/i2p-classpath.'
+    def files = sourceSets.test.runtimeClasspath
+    def to = layout.buildDirectory.file('i2p-classpath')
+    inputs.files(files)
+    outputs.file(to)
+    doLast {
+        to.get().asFile.text = files.asPath
+    }
 }
