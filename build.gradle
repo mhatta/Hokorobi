@@ -1,7 +1,8 @@
 // Hokorobi: looks for mistakes that give away who or where an onion service is.
 //
-//   hokorobi-core  the checks; knows nothing of Tor
+//   hokorobi-core  the checks; knows nothing of Tor and I2P
 //   hokorobi-audit the look at the server from the inside; no network
+//   hokorobi-i2p   the way to I2P sites, through a router that is running
 //   hokorobi-tor   the way to onion services (Orchid) and the command line
 
 ext {

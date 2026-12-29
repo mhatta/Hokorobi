@@ -1,0 +1,5 @@
+dependencies {
+    api project(':hokorobi-core')
+
+    testImplementation project(path: ':hokorobi-core', configuration: 'testSupport')
+}
