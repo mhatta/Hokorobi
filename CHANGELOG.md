@@ -2,6 +2,27 @@
 
 ## 0.5.0 (unreleased)
 
+Checks I2P sites as well, and looks for more of the known leaks.
+
+New for I2P:
+
+- `hokorobi scan` and `hokorobi token` take the address of an I2P site
+  (`example.i2p` or `....b32.i2p`).  The site is reached through an I2P router
+  that is running, Java I2P or i2pd, over its SAM bridge (`--sam`); nothing is
+  added to the libraries of the release.
+- A scan tells whether the tunnel before the site is one for web sites
+  (`i2p.plain-tunnel`), and whether a visitor can choose the I2P address that
+  the site takes them for (`i2p.forged-destination`).
+- `hokorobi audit` reads the settings of Java I2P and i2pd: where tunnels
+  lead (`i2p.tunnel-target`), their type (`i2p.tunnel-type`), who can read or
+  has a copy of a site's key (`i2p.key-permissions`, `key.copy`), and who gets to the
+  router console and other interfaces of the router (`i2p.console`,
+  `i2p.interface`).  What it knows of web servers, ports and ways past the
+  network it applies to the servers behind the tunnels too.  `--i2p-dir` names
+  settings in another place.
+- A scan over I2P asks many times over one connection: a tunnel of Java I2P
+  takes 80 connections an hour from one visitor.
+
 New:
 
 - A scan reads the scripts of a site for clearnet addresses: those that they go

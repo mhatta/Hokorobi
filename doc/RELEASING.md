@@ -7,7 +7,7 @@ are for 0.5.0.
 Make a release only when all three hold:
 
 1. CI passes on the commit to be tagged: the unit tests on JDK 17 and 21, and
-   the scan of an onion service in a chutney network.
+   the scans in the test networks (chutney for Tor, i2pd for I2P).
 2. The live test below passes with the zip itself.
 3. Everything the release needs is published: `orchid` and `orchid-pow`, at
    the version that `build.gradle` names, are on Maven Central.
@@ -71,8 +71,8 @@ Make a release only when all three hold:
    unzip -l hokorobi-tor/build/distributions/hokorobi-0.5.0.zip
    ```
 
-   It holds `bin/`, six jars in `lib/` (`hokorobi-core`, `hokorobi-audit`,
-   `hokorobi-tor`, `orchid`, `orchid-pow`, `jsoup`), and the README, changelog and licences.
+   It holds `bin/`, seven jars in `lib/` (`hokorobi-core`, `hokorobi-audit`,
+   `hokorobi-i2p`, `hokorobi-tor`, `orchid`, `orchid-pow`, `jsoup`), and the README, changelog and licences.
 
 5. **Live test**, below.
 
@@ -89,6 +89,7 @@ echo youraddress.onion > /tmp/address
 tools/live-test.sh --address-file /tmp/address --webroot server:/var/www/site --sudo \
     --access-log /var/log/apache2/access.log --secrets-file secrets --bridges-file bridges \
     --clearnet www.example.org --clearnet-webroot server:/var/www/clearnet \
+    --i2p youraddress.b32.i2p --i2p-webroot server:/var/www/i2p \
     hokorobi-tor/build/distributions/hokorobi-0.5.0.zip
 ```
 
@@ -123,6 +124,7 @@ bin/hokorobi --version
 | 11 | `scan --secrets-file FILE` with the server's IP address and host name in it | a report in which neither can be found |
 | 12 | on the server: `sudo bin/hokorobi audit` | a report; what it finds is true.  "Not checked" names nothing that could not be read |
 | 13 | `compare` the service with a clearnet site of yours, both with their token | a report; what it finds is true |
+| 14 | with an I2P router that has its SAM bridge running: `scan` an I2P site of yours, with its token | a report; "Not checked" has nothing unexpected |
 
 Note the date, the tor version of the service and anything odd in the notes
 of the release.

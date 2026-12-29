@@ -83,3 +83,36 @@ jobs:
         with:
           name: chutney-logs
           path: ${{ runner.temp }}/chutney/net/nodes/*/*.log
+
+  # Scans of two sites that real i2pd routers serve, in a network namespace
+  # of their own.
+  i2p:
+    name: Integration (I2P)
+    runs-on: ubuntu-latest
+    env:
+      # i2pd's openssl branch of 2026-12-28 (3.0.0).  Ubuntu's own is too old for so small a network
+      I2PD_COMMIT: b8abc5a593482ff28be4ef891810309204394882
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          validate-wrappers: true
+
+      - name: Build i2pd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ make libssl-dev zlib1g-dev libboost-filesystem-dev \
+            libboost-program-options-dev libboost-system-dev libboost-json-dev libboost-url-dev
+          git init --quiet "$RUNNER_TEMP/i2pd"
+          git -C "$RUNNER_TEMP/i2pd" fetch --quiet --depth 1 https://github.com/PurpleI2P/i2pd "$I2PD_COMMIT"
+          git -C "$RUNNER_TEMP/i2pd" checkout --quiet FETCH_HEAD
+          make -C "$RUNNER_TEMP/i2pd" -j"$(nproc)" USE_UPNP=no
+
+      - name: Scan the sites of the test network
+        run: UNSHARE="sudo -E unshare -n" tools/i2p/run.sh "$RUNNER_TEMP/i2pd/i2pd"

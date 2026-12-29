@@ -13,6 +13,10 @@
 #   --bridges-file FILE   a bridge that works; without it, bridges are not tested
 #   --clearnet NAME       a clearnet site of yours to compare the service with ...
 #   --clearnet-webroot [HOST:]DIR   ... and the directory that it serves as "/"
+#   --i2p ADDRESS         an I2P site of yours, to scan through an I2P router whose
+#                         SAM bridge is running ...
+#   --i2p-webroot [HOST:]DIR   ... and the directory that it serves as "/"
+#   --sam ADDRESS:PORT    ... and the bridge, if it is not at 127.0.0.1:7656
 #   --keep                keep the reports, and say where they are
 #
 # It puts three small files on the site for some minutes, and never touches a
@@ -38,7 +42,7 @@ die() {
     exit 2
 }
 
-address_file='' webroot='' host='' clearnet='' clearnet_webroot='' sudo='' access_log='' secrets='' bridges='' keep='' zip=''
+address_file='' webroot='' host='' clearnet='' clearnet_webroot='' i2p='' i2p_webroot='' sam=127.0.0.1:7656 sudo='' access_log='' secrets='' bridges='' keep='' zip=''
 while [ $# -gt 0 ]; do
     case $1 in
         --help|-h) usage; exit 0 ;;
@@ -55,6 +59,9 @@ while [ $# -gt 0 ]; do
         --bridges-file) bridges=$2 ;;
         --clearnet) clearnet=$2 ;;
         --clearnet-webroot) clearnet_webroot=$2 ;;
+        --i2p) i2p=$2 ;;
+        --i2p-webroot) i2p_webroot=$2 ;;
+        --sam) sam=$2 ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
     shift 2
@@ -86,12 +93,25 @@ if [ -n "$clearnet$clearnet_webroot" ]; then
     esac
     clearnet_dir=${clearnet_dir%/}
 fi
+i2p_host='' i2p_dir=''
+if [ -n "$i2p$i2p_webroot" ]; then
+    if [ -z "$i2p" ] || [ -z "$i2p_webroot" ]; then
+        die "--i2p and --i2p-webroot belong together"
+    fi
+    case $i2p_webroot in
+        /*) i2p_dir=$i2p_webroot ;;
+        *:/*) i2p_host=${i2p_webroot%%:*}; i2p_dir=${i2p_webroot#*:} ;;
+        *) die "--i2p-webroot is [HOST:]/an/absolute/path" ;;
+    esac
+    i2p_dir=${i2p_dir%/}
+fi
 # They become part of a command line on the server
-for p in "$webroot" "$access_log" "$clearnet_dir"; do
+for p in "$webroot" "$access_log" "$clearnet_dir" "$i2p_dir"; do
     case $p in *[!A-Za-z0-9._/-]*) die "only letters, digits and . _ - / in paths on the server: $p" ;; esac
 done
 case $clearnet in -*|*[!A-Za-z0-9.-]*) die "not the name of a site: $clearnet" ;; esac
-for h in "$host" "$clearnet_host"; do
+case $i2p in -*|*[!a-z0-9.-]*) die "not the address of an I2P site, in small letters: $i2p" ;; esac
+for h in "$host" "$clearnet_host" "$i2p_host"; do
     case $h in -*|*[!A-Za-z0-9.@_-]*) die "not a host for ssh: $h" ;; esac
 done
 
@@ -166,7 +186,7 @@ fail() {
 }
 # For what is shown: people paste it elsewhere
 mask() {
-    sed "s/[a-z2-7]\{56\}\.onion/ADDRESS.onion/g; ${clearnet:+s/$(echo "$clearnet" | sed 's/\./\\./g')/CLEARNET/g; }s/^/        /"
+    sed "s/[a-z2-7]\{56\}\.onion/ADDRESS.onion/g; ${clearnet:+s/$(echo "$clearnet" | sed 's/\./\\./g')/CLEARNET/g; }${i2p:+s/$(echo "$i2p" | sed 's/\./\\./g')/ADDRESS.i2p/g; }s/^/        /"
 }
 # What a scan with exit status 3 could not check: the reason why
 reasons() {
@@ -428,6 +448,37 @@ if [ $got -eq 2 ] && [ ! -s "$work/nobody.out" ] && grep -q 'published no descri
     pass " 7 a service that is not running is explained"
 else
     fail " 7 a service that is not running: exit status $got"
+fi
+
+# 14: from here on, the site is another one
+if [ -n "$i2p" ]; then
+    [ -z "${made_dir:-}" ] || on_site "rmdir $webroot/.well-known" 2>/dev/null
+    made_dir=
+    webroot=$i2p_dir host=$i2p_host
+    echo "$i2p" > "$work/i2p"; address_file=$work/i2p
+    "$bin" token --data-dir "$work/data" --address-file "$address_file" > "$work/token3" 2> "$work/err" || die "no token for $i2p: $(cat "$work/err")"
+    if ! on_site "test ! -e $webroot/.well-known/hokorobi.txt"; then
+        fail "14 $webroot/.well-known/hokorobi.txt exists, or $webroot cannot be reached"
+    else
+        if ! on_site "test -d $webroot/.well-known" && on_site "umask 022; mkdir $webroot/.well-known"; then
+            made_dir=1
+        fi
+        if put .well-known/hokorobi.txt "$work/token3"; then
+            scan i2p --sam "$sam" --max-pages 5 --max-files 2
+            case $got in
+                0|1|3) pass "14 a scan of the I2P site: exit status $got"
+                    echo "      See whether you expect this:"
+                    grep '^\[' "$work/i2p.out" | mask
+                    reasons i2p ;;
+                *) fail "14 a scan of the I2P site: exit status $got" ;;
+            esac
+        else
+            fail "14 cannot put the token on the I2P site"
+        fi
+        remove_all || fail "   the token could not be removed from the I2P site"
+    fi
+else
+    skip "14 an I2P site: no --i2p"
 fi
 
 echo

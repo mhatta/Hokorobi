@@ -6,13 +6,14 @@
 ![Java 17+](https://img.shields.io/badge/Java-17%2B-blue)
 
 Hokorobi (綻び, "a seam coming undone") looks for the mistakes that give away
-who or where an onion service is, so that its operator can mend them before
-someone else pulls the thread.  It follows the idea of
+who or where an onion service or an I2P site is, so that its operator can mend
+them before someone else pulls the thread.  It follows the idea of
 [OnionScan](https://github.com/s-rah/onionscan), whose last version predates
 version 3 onion services, and shares no code with it.
 
 Hokorobi is written in Java and reaches the Tor network through
-[Orchid](https://github.com/mhatta/Orchid): there is no `tor` to install.
+[Orchid](https://github.com/mhatta/Orchid): there is no `tor` to install.  For
+I2P sites it uses an I2P router that is running.
 
 **Status: experimental (0.5.0).**  Expect false alarms and gaps.
 
@@ -28,7 +29,8 @@ Hokorobi is written in Java and reaches the Tor network through
   login and exploits nothing.  Links that look as if they changed something
   (`/logout`, `?action=delete`, ...) are left alone, and the report says so.
 - It connects to the service and nowhere else, whatever the pages link to.  The
-  way there leads over Tor, and over your bridge if you name one.
+  way there leads over Tor, and over your bridge if you name one; for an I2P
+  site, over your I2P router.
 - The audit runs on your own server, reads files, and connects to nothing.
 - It compares two sites only if both have the token, and has no option to do
   without.  What it reads for that stays in memory.
@@ -85,6 +87,33 @@ obfs4 and WebTunnel bridges work; Snowflake and meek do not.  For a
 WebTunnel bridge, unless its line has an IP address in `addr=`, this machine
 asks its DNS server for the name of the bridge's web site.  The network can see
 that, though not what you scan.
+
+### An I2P site
+
+```
+hokorobi token youraddress.b32.i2p > /var/www/i2p/.well-known/hokorobi.txt
+hokorobi scan youraddress.b32.i2p
+```
+
+A name such as `example.i2p` works too, if your router's address book has it.
+The token is for the address as you give it: use the same for both commands.
+
+This needs an I2P router that is running, Java I2P or i2pd, with its SAM bridge.
+i2pd has that on by default; in Java I2P, start "SAM application bridge" among the
+clients in the router console's settings.  Hokorobi looks for it at 127.0.0.1:7656, and
+`--sam ADDRESS:PORT` names another.  Nothing encrypts the way to a bridge on another machine.
+The router may be the one that serves the site.  The site sees a visitor with an address that was
+made for this scan.
+
+- Java I2P's tunnels take 30 connections a minute, 80 an hour and 200 a day from
+  one visitor, unless you set other limits.  Hokorobi asks many times over one
+  connection, so that a scan needs few.  Where the server or an older router
+  closes each, a scan may reach the limit, and says that it is not complete.  Wait an hour, or raise the
+  limits for the time of the scan.
+- i2pd's SAM bridge does not pass on which port is asked for.  Through i2pd, HTTPS at port 443
+  is not looked at, and the report says so.
+- Other ports are not tried: most tunnels answer at all of them with the site itself.
+- `compare` does not take I2P sites yet.
 
 ### From cron
 
@@ -163,9 +192,9 @@ know that the two belong together, there is nothing here to repair.
 sudo bin/hokorobi audit
 ```
 
-A scan sees what a visitor sees.  The audit reads the settings of tor, the web
-server and others on the server, and finds what is behind a mistake, or what is
-one only from inside.  It follows the way from `HiddenServicePort` to the web
+A scan sees what a visitor sees.  The audit reads the settings of tor, the I2P
+router, the web server and others on the server, and finds what is behind a mistake, or what is
+one only from inside.  It follows the way from `HiddenServicePort` or an I2P tunnel to the web
 server and what is behind it, and leaves out sites that visitors of the
 service cannot get to.
 
@@ -173,11 +202,12 @@ It only reads, runs no other program and opens no connection.  The service's own
 secret key is never opened.  As another user than root it cannot see all, says
 so, and the exit status is 3 rather than 0.
 
-- If tor runs on another machine, name the ports of this one that the service
+- If tor or the I2P router runs on another machine, name the ports of this one that the service
   leads to: `--service-ports 8080`.
 - Programs that are running tell where their settings are, if root started them:
   anyone else can call a program `tor`.  Name yours with `--torrc`.
-- `--torrc FILE` if tor's settings are not in the usual place, `--search DIR` to
+- `--torrc FILE` if tor's settings are not in the usual place, `--i2p-dir DIR` for
+  those of an I2P router (the directory with `i2ptunnel.config.d` or `tunnels.conf`), `--search DIR` to
   look for copies of the key there too.
 - `--root DIR` audits a copy of a server's files, such as the image of a
   container.
@@ -222,6 +252,8 @@ the onion address, but treat it as something to keep to yourself.
 | `web.software` | versions in headers |
 | `tls.certificate-names` | clearnet names, or the name of the machine, in the certificate of port 443 |
 | `port.open`, `port.server-down`, `port.banner-host-name` | other ports of the service |
+| `i2p.plain-tunnel` | the tunnel is not one for web sites: the server's version and clock get out |
+| `i2p.forged-destination` | a visitor can write the `X-I2P-Dest` headers, which name the visitor to the site, themselves |
 
 ### Comparison
 
@@ -248,6 +280,11 @@ the onion address, but treat it as something to keep to yourself.
 | `torrc.key-permissions` | other users can read the service's key |
 | `torrc.port-target` | the way from tor to the server leaves the machine |
 | `torrc.no-vanguards` | for information |
+| `i2p.tunnel-target` | the way from the I2P router to the server leaves the machine |
+| `i2p.tunnel-type` | a web site behind a tunnel that is not one for web sites |
+| `i2p.key-permissions` | other users can read the key of an I2P site |
+| `i2p.console` | visitors of the site, or other machines, can reach the router console |
+| `i2p.interface` | the same for the SAM bridge, I2CP, proxies and other interfaces of the router |
 | `listen.public` | the server behind the service answers on other addresses too |
 | `apache.local-access`, `nginx.local-access`, `haproxy.local-access` | rules such as `Require local` or `allow 127.0.0.1`, which let every visitor in |
 | `apache.shared-port`, `nginx.shared-port` | clearnet sites that visitors of the service can ask for |
@@ -277,7 +314,7 @@ the onion address, but treat it as something to keep to yourself.
   relay could show it another one.
 - A server's clock is measured against that of this machine.
 - Web servers are looked for at ports 80 and 443 only.
-- The audit knows tor, Apache, nginx, HAProxy, PHP-FPM, Grafana, OpenSSH,
+- The audit knows tor, Java I2P, i2pd, Apache, nginx, HAProxy, PHP-FPM, Grafana, OpenSSH,
   Postfix, Exim and msmtp, in the places where Debian and most others keep
   their settings.  It does not know Arti, Caddy, lighttpd, or your own
   application, which may also take visitors for local ones; "Not checked" names
@@ -292,14 +329,16 @@ the onion address, but treat it as something to keep to yourself.
   in the usual files, not whether they are in force.
 - The search for copies of keys stops at 500,000 files in each place.  The
   report then says so, and the exit status is 3 rather than 0.
-- I2P is planned (a transport of its own, and a router plugin that also
-  checks the settings of the tunnels), and not there yet.
+- For I2P, tunnels for UDP, options that i2pd was given on its command line (but for the places of
+  its files), and the web server that comes with Java I2P (Jetty) are not looked at.  A plugin for the router is
+  planned.
 
 ## Modules
 
-- `hokorobi-core`: the checks.  Knows nothing of Tor; a `Transport` is the way
+- `hokorobi-core`: the checks.  Knows nothing of Tor and I2P; a `Transport` is the way
   to one target.
 - `hokorobi-audit`: the look at a server from the inside.  No network.
+- `hokorobi-i2p`: the way to I2P sites, over the SAM bridge of a router.
 - `hokorobi-tor`: the way to onion services, and the command.
 
 ## Tests
@@ -307,7 +346,8 @@ the onion address, but treat it as something to keep to yourself.
 `./gradlew build` runs the unit tests, which stay on this machine.
 `tools/chutney/run.sh` scans an onion service with every mistake, served by
 real tor in a private test network made by
-[chutney](https://github.com/torproject/chutney).
+[chutney](https://github.com/torproject/chutney).  `tools/i2p/run.sh` does the same with two I2P sites
+and a few [i2pd](https://github.com/PurpleI2P/i2pd) routers that know only each other.
 
 To build against an Orchid checkout: `./gradlew build -PorchidDir=../Orchid`.
 `-Pjdk=21` uses another JDK than 17.
