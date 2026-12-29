@@ -1,6 +1,7 @@
 package org.mhatta.hokorobi;
 
 import java.io.IOException;
+import java.net.Socket;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -31,6 +32,8 @@ import org.mhatta.hokorobi.check.Software;
 import org.mhatta.hokorobi.check.WellKnown;
 import org.mhatta.hokorobi.http.HttpClient;
 import org.mhatta.hokorobi.http.Response;
+import org.mhatta.hokorobi.http.Tls;
+import org.mhatta.hokorobi.http.Watchdog;
 
 /** Runs the checks on one target. */
 public final class Scanner {
@@ -77,7 +80,7 @@ public final class Scanner {
         final boolean open = isOpen(80, report);
         boolean secure;
         try {
-            secure = isOpen(443, report);
+            secure = transport.answersAtEveryPort() ? isHttps(report) : isOpen(443, report);
         } catch (IOException e) {
             if (!open) {
                 throw e;
@@ -95,6 +98,21 @@ public final class Scanner {
             webs.add(https);
         }
         return webs;
+    }
+
+    /* Where every port may answer, only an answer in TLS tells.  Asked once: a web server without TLS may well wait for more */
+    @SuppressWarnings("try") // the watchdog only has to be there
+    private boolean isHttps(Report report) throws IOException {
+        final int timeout = options.timeoutMillis();
+        try (Socket raw = transport.connect(443, Transport.Channel.WEB, timeout); Watchdog ignored = new Watchdog(raw, timeout);
+                Socket s = Tls.wrap(raw, transport.host(), 443, timeout)) {
+            return true;
+        } catch (LimitedTransport.TimeUp e) {
+            throw new IOException(tooLong(), e);
+        } catch (IOException e) {
+            report.notChecked("port 443: no HTTPS server answers there, which is usual");
+            return false;
+        }
     }
 
     private boolean isOpen(int port, Report report) throws IOException {
@@ -184,11 +202,15 @@ public final class Scanner {
             if (last != null && !read) {
                 throw last;
             }
-            if (transport.hasPorts()) {
+            if (transport.hasPorts() || transport.answersAtEveryPort()) {
                 final Context c = context(webs.isEmpty() ? web(80, false, null) : webs.get(0), report);
                 if (webs.stream().anyMatch(HttpClient::isTls)) {
                     progress.accept("checking: Certificate");
                     Certificate.check(c, 443);
+                }
+                if (!transport.hasPorts()) {
+                    report.notChecked("other ports: a tunnel to a site usually answers at all of them with the site itself");
+                    return;
                 }
                 progress.accept("checking: Ports (" + options.ports().size() + ")");
                 new Ports().run(c);

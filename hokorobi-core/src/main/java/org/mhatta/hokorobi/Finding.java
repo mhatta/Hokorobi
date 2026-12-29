@@ -23,6 +23,11 @@ public record Finding(String id, Severity severity, String title, String where, 
         Objects.requireNonNull(advice);
     }
 
+    /** In the words of a network. */
+    Finding on(Network n) {
+        return new Finding(id, severity, n.tell(title), where, evidence, n.tell(advice));
+    }
+
     /** Masked first and cut after: half a secret would no longer be recognized. */
     Finding fitForReport(Masker m) {
         return new Finding(id, severity, Text.clean(m.mask(title), 200), Text.clean(m.mask(where), 300),

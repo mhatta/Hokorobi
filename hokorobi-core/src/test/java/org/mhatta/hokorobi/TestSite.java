@@ -26,6 +26,7 @@ public final class TestSite implements AutoCloseable {
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile byte[] otherHost;
     private volatile String ownHost;
+    private volatile boolean repeating;
 
     public TestSite(int port) throws IOException {
         server = new ServerSocket(port, 50, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
@@ -53,6 +54,12 @@ public final class TestSite implements AutoCloseable {
 
     public TestSite raw(String path, String answer) {
         answers.put(path, answer.getBytes(StandardCharsets.ISO_8859_1));
+        return this;
+    }
+
+    /** Error pages show the headers of the request from now on. */
+    public TestSite repeatRequests() {
+        repeating = true;
         return this;
     }
 
@@ -87,32 +94,48 @@ public final class TestSite implements AutoCloseable {
     private void answer(Socket s) {
         try (s) {
             final BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
-            final String first = in.readLine();
-            if (first == null) {
-                return;
+            while (answerOne(in, s.getOutputStream())) {
+                // the next request over the same connection
             }
-            String host = "";
-            for (String l = in.readLine(); l != null && !l.isEmpty(); l = in.readLine()) {
-                if (l.startsWith("Host: ")) {
-                    host = l.substring(6);
-                }
-            }
-            requests.add(first);
-            final String path = first.split(" ")[1];
-            final OutputStream out = s.getOutputStream();
-            if (otherHost != null && !host.equals(ownHost)) {
-                out.write(otherHost);
-            } else {
-                byte[] a = answers.get(path);
-                if (a == null) {
-                    a = answers.get("404");
-                }
-                out.write(a != null ? a : answer("404 Not Found", "Content-Type: text/plain\r\n", "no".getBytes(StandardCharsets.US_ASCII)));
-            }
-            out.flush();
         } catch (IOException e) {
             // the client went away
         }
+    }
+
+    /* Whether the connection may stay open */
+    private boolean answerOne(BufferedReader in, OutputStream out) throws IOException {
+        final String first = in.readLine();
+        if (first == null || !first.startsWith("GET /")) {
+            return false; // or a handshake
+        }
+        String host = "";
+        final StringBuilder headers = new StringBuilder();
+        for (String l = in.readLine(); l != null && !l.isEmpty(); l = in.readLine()) {
+            headers.append(l).append('\n');
+            if (l.startsWith("Host: ")) {
+                host = l.substring(6);
+            }
+        }
+        requests.add(first);
+        final String path = first.split(" ")[1];
+        byte[] a;
+        if (otherHost != null && !host.equals(ownHost)) {
+            a = otherHost;
+        } else {
+            a = answers.get(path);
+            if (a == null && repeating) {
+                a = answer("404 Not Found", "Content-Type: text/plain\r\n", headers.toString().getBytes(StandardCharsets.ISO_8859_1));
+            }
+            if (a == null) {
+                a = answers.get("404");
+            }
+            if (a == null) {
+                a = answer("404 Not Found", "Content-Type: text/plain\r\n", "no".getBytes(StandardCharsets.US_ASCII));
+            }
+        }
+        out.write(a);
+        out.flush();
+        return headers.toString().contains("Connection: keep-alive\n") && new String(a, StandardCharsets.ISO_8859_1).contains("\r\nContent-Length: ");
     }
 
     @Override

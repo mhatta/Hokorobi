@@ -24,6 +24,19 @@ public interface Transport {
     boolean hasPorts();
 
     /**
+     * Whether any port may lead to the target's one server, as with most I2P
+     * tunnels: that a connection opens then does not show that the port is meant.
+     */
+    default boolean answersAtEveryPort() {
+        return false;
+    }
+
+    /** Whether to ask more than once over a connection: where new ones are costly, or counted. */
+    default boolean keepsConnections() {
+        return false;
+    }
+
+    /**
      * @throws ConnectFailure if the connection could not be made, and why
      */
     Socket connect(int port, Channel channel, int timeoutMillis) throws IOException;

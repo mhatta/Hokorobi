@@ -30,6 +30,7 @@ public final class HttpClient {
     public static final String USER_AGENT = "site-check/1.0";
     private static final int MAX_HEADER_BYTES = 64 * 1024;
     private static final int MIN_COMPRESSED = 16 * 1024;
+    private static final int MAX_REST = 64 * 1024;
     private static final String IDENTITY = "Accept-Encoding: identity\r\n";
 
     private final Transport transport;
@@ -39,6 +40,10 @@ public final class HttpClient {
     private final int timeoutMillis;
     /* Few: a server that hangs up on everything should not take twice the time */
     private int repeats = 5;
+    /* The connection of the last request, if it is still open and all of the answer was read */
+    private Connection kept;
+    /* How often in a row that was of no use */
+    private int notKept;
 
     /**
      * @param hostName the name for the Host header and for the URLs, or null for the transport's host
@@ -91,6 +96,18 @@ public final class HttpClient {
         return get(rawPathAndQuery, bytes, " HTTP/1.1\r\nHost: " + authority + "\r\n", IDENTITY + "Range: bytes=-" + bytes + "\r\n");
     }
 
+    /** With more headers, whose names and values must be of the caller's own making. */
+    public Response get(String rawPathAndQuery, int maxBody, Map<String, String> headers) throws IOException {
+        final StringBuilder more = new StringBuilder(IDENTITY);
+        headers.forEach((k, v) -> {
+            if (!(k + v).matches("[\\x21-\\x7E]+")) {
+                throw new IllegalArgumentException("not a header");
+            }
+            more.append(k).append(": ").append(v).append("\r\n");
+        });
+        return get(rawPathAndQuery, maxBody, " HTTP/1.1\r\nHost: " + authority + "\r\n", more.toString());
+    }
+
     private Response get(String rawPathAndQuery, int maxBody, String protocolAndHost, String more) throws IOException {
         try {
             final Response r = getOnce(rawPathAndQuery, maxBody, protocolAndHost, more);
@@ -108,29 +125,107 @@ public final class HttpClient {
         return getOnce(rawPathAndQuery, maxBody, protocolAndHost, more);
     }
 
+    /** A connection, which may serve for more than one request. */
+    private record Connection(Socket raw, Socket socket, InputStream in) {
+        void close() {
+            try {
+                raw.close();
+            } catch (IOException e) {
+                // as good as closed
+            }
+        }
+    }
+
+    /** The answer ends where the connection does, and this one may stay open. */
+    private static final class NoEndException extends IOException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    /** Nothing came, not a byte: the other side had closed the connection. */
+    private static final class ClosedException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        ClosedException(IOException e) {
+            super(e.getMessage(), e);
+        }
+    }
+
     private Response getOnce(String rawPathAndQuery, int maxBody, String protocolAndHost, String more) throws IOException {
         final String path = target(rawPathAndQuery);
         final URI url = URI.create((tls ? "https://" : "http://") + authority + path);
+        final String request = "GET " + path + protocolAndHost
+                + "User-Agent: " + USER_AGENT + "\r\n"
+                + "Accept: */*\r\n"
+                + more;
+        final boolean keep = transport.keepsConnections() && notKept < 3 && protocolAndHost.startsWith(" HTTP/1.1");
+        final Connection last = kept;
+        kept = null;
+        if (last != null && keep) {
+            try {
+                final Response r = ask(last, url, request, maxBody, true);
+                notKept = 0;
+                return r;
+            } catch (ClosedException e) {
+                notKept++;
+            } catch (NoEndException e) {
+                notKept++;
+                return ask(null, url, request, maxBody, false);
+            }
+        } else if (last != null) {
+            last.close();
+        }
+        if (keep) {
+            try {
+                return ask(null, url, request, maxBody, true);
+            } catch (NoEndException e) {
+                notKept++;
+            }
+        }
+        return ask(null, url, request, maxBody, false);
+    }
+
+    /* Over a connection that is there, or a new one if it is null */
+    private Response ask(Connection last, URI url, String request, int maxBody, boolean keep) throws IOException {
+        final Socket raw = last != null ? last.raw() : transport.connect(port, Transport.Channel.WEB, timeoutMillis);
+        boolean open = false;
         // A TLS handshake is one more answer to wait for
-        final long time = tls ? 2L * timeoutMillis : timeoutMillis;
-        try (Socket raw = transport.connect(port, Transport.Channel.WEB, timeoutMillis); Watchdog w = new Watchdog(raw, time)) {
+        try (Watchdog w = new Watchdog(raw, tls && last == null ? 2L * timeoutMillis : timeoutMillis)) {
             try {
                 raw.setSoTimeout(timeoutMillis);
-                final Socket s = tls ? Tls.wrap(raw, transport.host(), port, timeoutMillis) : raw;
-                final String request = "GET " + path + protocolAndHost
-                        + "User-Agent: " + USER_AGENT + "\r\n"
-                        + "Accept: */*\r\n"
-                        + more
-                        + "Connection: close\r\n\r\n";
+                final Socket s = last != null ? last.socket() : tls ? Tls.wrap(raw, transport.host(), port, timeoutMillis) : raw;
+                final InputStream in = last != null ? last.in() : new BufferedInputStream(s.getInputStream());
                 final long sent = System.currentTimeMillis();
-                s.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
-                s.getOutputStream().flush();
-                return read(url, new BufferedInputStream(s.getInputStream()), maxBody, sent);
+                try {
+                    s.getOutputStream().write((request + "Connection: " + (keep ? "keep-alive" : "close") + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    s.getOutputStream().flush();
+                    if (last != null) {
+                        in.mark(1);
+                        if (in.read() < 0) {
+                            throw new EOFException("the server closed the connection");
+                        }
+                        in.reset();
+                    }
+                } catch (IOException e) {
+                    // Too late is no sign that it was closed
+                    throw last == null || w.fired() || e instanceof SocketTimeoutException ? e : new ClosedException(e);
+                }
+                final boolean[] whole = new boolean[1];
+                final Response r = read(url, in, maxBody, sent, keep ? whole : null);
+                // What a tunnel passes on of the server's "close" is not about itself; within TLS it is the server that speaks
+                open = whole[0] && in.available() == 0 && !w.fired() && !(tls && r.headers("Connection").stream().anyMatch(c -> Text.lower(c).contains("close")));
+                if (open) {
+                    kept = new Connection(raw, s, in);
+                }
+                return r;
             } catch (IOException e) {
                 if (w.fired()) {
                     throw new SocketTimeoutException("the answer took too long");
                 }
                 throw e;
+            }
+        } finally {
+            if (!open) {
+                raw.close();
             }
         }
     }
@@ -149,10 +244,11 @@ public final class HttpClient {
     }
 
     static Response read(URI url, InputStream in, int maxBody) throws IOException {
-        return read(url, in, maxBody, 0);
+        return read(url, in, maxBody, 0, null);
     }
 
-    private static Response read(URI url, InputStream in, int maxBody, long sent) throws IOException {
+    /* @param whole for a connection that is to be used again, and null for others: set if nothing of this answer is left in it */
+    private static Response read(URI url, InputStream in, int maxBody, long sent, boolean[] whole) throws IOException {
         final int[] budget = {MAX_HEADER_BYTES};
         int status;
         List<Map.Entry<String, String>> headers;
@@ -164,19 +260,34 @@ public final class HttpClient {
         final Response head = new Response(url, status, headers, new byte[0], Response.Cut.NO, null);
         head.time(sent, System.currentTimeMillis());
         if (status == 204 || status == 304) {
+            if (whole != null) {
+                whole[0] = true;
+            }
             return head;
+        }
+        final String te = head.header("Transfer-Encoding");
+        final boolean isChunked = te != null && Text.lower(te).contains("chunked");
+        final long length = length(head.header("Content-Length"));
+        if (whole != null && !isChunked && length < 0) {
+            throw new NoEndException();
         }
         final ByteArrayOutputStream body = new ByteArrayOutputStream();
         // The first bytes of compressed data give nothing: read enough of them
         final int maxRead = isCompressed(head) ? Math.max(maxBody, MIN_COMPRESSED) : maxBody;
         Response.Cut cut;
         try {
-            final String te = head.header("Transfer-Encoding");
-            if (te != null && Text.lower(te).contains("chunked")) {
-                cut = chunked(in, body, maxRead);
-            } else {
-                final long length = length(head.header("Content-Length"));
-                cut = copy(in, body, length < 0 ? Long.MAX_VALUE : length, maxRead, length >= 0);
+            // Of an error page, the rest is read and forgotten where that saves a connection
+            final int rest = whole != null && status >= 400 ? Math.max(maxRead, MAX_REST) : maxRead;
+            cut = isChunked ? chunked(in, body, rest, whole != null)
+                    : copy(in, body, length < 0 ? Long.MAX_VALUE : length, rest, length >= 0);
+            if (whole != null) {
+                whole[0] = cut == Response.Cut.NO;
+            }
+            if (body.size() > maxRead) {
+                final byte[] all = body.toByteArray();
+                body.reset();
+                body.write(all, 0, maxRead);
+                cut = Response.Cut.AT_LIMIT;
             }
         } catch (IOException e) {
             // What came before the connection broke is still worth a look
@@ -290,7 +401,7 @@ public final class HttpClient {
         return Response.Cut.NO;
     }
 
-    private static Response.Cut chunked(InputStream in, ByteArrayOutputStream out, int max) throws IOException {
+    private static Response.Cut chunked(InputStream in, ByteArrayOutputStream out, int max, boolean toTheEnd) throws IOException {
         while (true) {
             final String l = line(in, new int[] {1024});
             final int semi = l.indexOf(';');
@@ -301,6 +412,10 @@ public final class HttpClient {
                 throw new IOException("malformed chunk");
             }
             if (size <= 0) {
+                final int[] budget = {MAX_HEADER_BYTES};
+                while (toTheEnd && !line(in, budget).isEmpty()) {
+                    // a header after the body
+                }
                 return Response.Cut.NO;
             }
             final Response.Cut cut = copy(in, out, size, max, true);

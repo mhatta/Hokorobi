@@ -75,6 +75,12 @@ public final class ExposedFiles implements Check {
             left("/error_log", 40, Severity.HIGH, "A log of errors can be downloaded", s -> s.matches("(?s)\\[\\d\\d-\\w{3}-\\d{4} .*")));
     private static final int MAX_SCRIPTS = 3;
 
+    /* The public part, with its certificate, and one byte more: a file with the public part alone is no secret */
+    private static final int I2P_KEY = 256 + 128 + 7 + 1;
+    private static final Predicate<String> I2P = s -> s.length() == I2P_KEY && s.startsWith("\5\0\4\0", 384) && s.charAt(388) < 12;
+    private static final List<Probe> ON_I2P = List.of("/eepPriv.dat", "/eepsite/eepPriv.dat").stream()
+            .map(p -> new Probe("web.service-key", p, I2P_KEY, Severity.HIGH, "The site's private key can be downloaded", I2P, KEY_ADVICE)).toList();
+
     private static final List<Probe> PROBES = List.of(
             new Probe("web.service-key", "/hs_ed25519_secret_key", 32, Severity.HIGH, "The onion service's secret key can be downloaded",
                     s -> s.startsWith("== ed25519v1-secret:"), KEY_ADVICE),
@@ -103,6 +109,9 @@ public final class ExposedFiles implements Check {
     public void run(Context c) {
         final List<Probe> all = new ArrayList<>(PROBES);
         all.addAll(LEFT);
+        if (c.transport().host().endsWith(".i2p") || String.valueOf(c.site().http().base().getHost()).endsWith(".i2p")) {
+            all.addAll(ON_I2P);
+        }
         // An editor's copy of a script that visitors run
         c.site().responses().stream().map(r -> r.url().getRawPath()).filter(p -> p.endsWith(".php")).distinct().limit(MAX_SCRIPTS)
                 .forEach(p -> all.add(left(p + "~", 16, Severity.HIGH, "A copy of a script's source can be downloaded", PHP)));

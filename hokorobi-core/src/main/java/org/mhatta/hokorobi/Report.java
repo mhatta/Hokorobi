@@ -22,6 +22,7 @@ public final class Report {
 
     private final String target;
     private final Masker masker;
+    private Network network = Network.TOR;
     private final Map<String, List<Finding>> findings = new LinkedHashMap<>();
     private final Map<String, Integer> more = new LinkedHashMap<>();
     private final Set<Finding> seen = new HashSet<>();
@@ -44,6 +45,11 @@ public final class Report {
         this.masker = new Masker(secrets);
     }
 
+    /** Tells findings from here on in the words of another network than Tor. */
+    public void setNetwork(Network network) {
+        this.network = network;
+    }
+
     public String target() {
         return target;
     }
@@ -61,7 +67,7 @@ public final class Report {
             seen.remove(finding);
             return;
         }
-        final Finding f = finding.fitForReport(masker);
+        final Finding f = finding.on(network).fitForReport(masker);
         final String key = f.id() + "\n" + f.title() + "\n" + f.evidence();
         List<Finding> same = findings.get(key);
         if (same == null) {

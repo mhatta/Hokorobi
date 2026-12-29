@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * A transport that stops when the scan has taken too long, and that asks a
- * second time where there was no answer: over Tor, one connection of a hundred
+ * second time where there was no answer: over Tor or I2P, one connection of a hundred
  * may fail for no fault of the service.
  */
 final class LimitedTransport implements Transport {
@@ -34,6 +34,16 @@ final class LimitedTransport implements Transport {
     @Override
     public boolean hasPorts() {
         return transport.hasPorts();
+    }
+
+    @Override
+    public boolean answersAtEveryPort() {
+        return transport.answersAtEveryPort();
+    }
+
+    @Override
+    public boolean keepsConnections() {
+        return transport.keepsConnections();
     }
 
     @Override
