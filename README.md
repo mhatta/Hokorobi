@@ -14,7 +14,7 @@ version 3 onion services, and shares no code with it.
 Hokorobi is written in Java and reaches the Tor network through
 [Orchid](https://github.com/mhatta/Orchid): there is no `tor` to install.
 
-**Status: experimental (0.4.0).**  Expect false alarms and gaps.
+**Status: experimental (0.5.0).**  Expect false alarms and gaps.
 
 ## It is for the services you run
 
