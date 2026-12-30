@@ -2,26 +2,8 @@
 
 ## 0.6.0 (unreleased)
 
-Checks the sites of an I2P router from the router's own console.
-
-New:
-
-- A plugin for Java I2P (`hokorobi.su3`).  Its page lists the tunnels of the
-  router that lead to a site, checks one or all of them, and marks what the check before
-  found too.  It goes through the router itself, without the SAM bridge, and needs no
-  token.  The public addresses of the machine and the router are looked for on
-  each site.
-- The page also audits the settings of the router and of the servers behind
-  its tunnels, except on Windows.
-
-Changed:
-
-- The audit no longer reports the copies that Java I2P keeps of its keys in
-  `i2ptunnel-keyBackup`, unless other users can read them (`key.copy`).
-
-## 0.5.0 (unreleased)
-
-Checks I2P sites as well, and looks for more of the known leaks.
+Checks I2P sites as well, also from the console of an I2P router, and looks for
+more of the known leaks.  There was no release 0.5.0.
 
 New for I2P:
 
@@ -41,6 +23,13 @@ New for I2P:
   settings in another place.
 - A scan over I2P asks many times over one connection: a tunnel of Java I2P
   takes 80 connections an hour from one visitor.
+- A plugin for Java I2P (`hokorobi.su3`).  Its page lists the tunnels of the
+  router that lead to a site, checks one or all of them, and marks what the check before
+  found too.  It goes through the router itself, without the SAM bridge, and needs no
+  token.  The public addresses of the machine and the router are looked for on
+  each site.
+- The page also audits the settings of the router and of the servers behind
+  its tunnels, except on Windows.
 
 New:
 
@@ -52,6 +41,11 @@ New:
 - The report has the number of introduction points, the lifetime of the
   descriptor and the effort of the proof of work, and says if the service has
   few or many introduction points or asks for proof of work at the moment.
+
+Changed:
+
+- The audit no longer reports the copies that Java I2P keeps of its keys in
+  `i2ptunnel-keyBackup`, unless other users can read them (`key.copy`).
 
 ## 0.4.0 (2026-12-29)
 
