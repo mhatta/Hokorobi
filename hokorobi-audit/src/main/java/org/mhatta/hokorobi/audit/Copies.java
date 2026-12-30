@@ -170,7 +170,7 @@ final class Copies {
                 key(onSite ? Severity.HIGH : Severity.MEDIUM, onSite ? "The secret key of an onion service lies in a directory that the web server serves"
                         : "There is a copy of the secret key of an onion service", file);
             } else if (i2p.stream().anyMatch(k -> k.size() == a.size())
-                    && i2p.contains(new Key(a.size(), HexFormat.of().formatHex(start(file, PUBLIC)))) && (isServed(file) || !i2pFiles.contains(file))) {
+                    && i2p.contains(new Key(a.size(), HexFormat.of().formatHex(start(file, PUBLIC)))) && (isServed(file) || !i2pFiles.contains(file) && !isRoutersBackup(file))) {
                 key(isServed(file) ? Severity.HIGH : Severity.MEDIUM, isServed(file) ? "The private key of an I2P site lies in a directory that the web server serves"
                         : "There is a copy of the private key of an I2P site", file);
             } else if (name.equals("index") && file.getParent().endsWith(".git") && hasKey(file)) {
@@ -231,6 +231,13 @@ final class Copies {
         if (firstUnreadable == null) {
             firstUnreadable = machine.name(p);
         }
+    }
+
+    /* Java I2P makes one of each key itself, beside its settings.  It is as safe as the key as long as only the router can read it */
+    private boolean isRoutersBackup(Path file) {
+        final Path dir = file.getParent();
+        return dir.endsWith("i2ptunnel-keyBackup") && i2pFiles.stream().anyMatch(f -> f.startsWith(dir.getParent()))
+                && machine.readers(machine.name(file)) == Machine.Readers.OWNER;
     }
 
     private boolean isServed(Path p) {

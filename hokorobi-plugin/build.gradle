@@ -1,0 +1,76 @@
+// The plugin for the router console of Java I2P.  "pluginZip" makes what
+// tools/plugin/sign.sh turns into hokorobi.su3, the file that routers install.
+
+configurations {
+    // On the class path of every router: not in the plugin
+    router
+    compileOnly.extendsFrom router
+    testImplementation.extendsFrom router
+}
+
+dependencies {
+    implementation project(':hokorobi-audit')
+    implementation project(':hokorobi-i2p')
+
+    router "net.i2p:i2p:${i2pVersion}"
+    router "net.i2p.client:mstreaming:${i2pVersion}"
+    router 'javax.servlet:javax.servlet-api:4.0.1'
+    testImplementation project(path: ':hokorobi-core', configuration: 'testSupport')
+}
+
+// The console does not look into WEB-INF/lib.  The names stay the same from
+// version to version: an update is unpacked over what is there, and would
+// leave old ones behind
+def libraries = files(jar, configurations.runtimeClasspath)
+def plain = { String name -> name.replaceFirst(/-\d[\w.]*\.jar$/, '.jar') }
+
+tasks.register('war', Zip) {
+    from 'src/war'
+    archiveFileName = 'hokorobi.war'
+    destinationDirectory = layout.buildDirectory.dir('war')
+    filePermissions { unix('rw-r--r--') }
+    dirPermissions { unix('rwxr-xr-x') }
+}
+
+def pluginConfig = tasks.register('pluginConfig') {
+    def from = file('src/plugin/plugin.config')
+    def to = layout.buildDirectory.dir('config')
+    inputs.file(from)
+    inputs.property('version', version.toString())
+    inputs.property('i2p', i2pVersion)
+    inputs.files(libraries)
+    outputs.dir(to)
+    doLast {
+        def dir = to.get().asFile
+        new File(dir, 'console').mkdirs()
+        new File(dir, 'plugin.config').text = from.text + "version=${version}\nmin-i2p-version=${i2pVersion}\n"
+        new File(dir, 'console/webapps.config').text = 'webapps.hokorobi.classpath=' +
+                libraries.files.collect { '$PLUGIN/lib/' + plain(it.name) }.sort().join(',') + '\n'
+    }
+}
+
+tasks.register('pluginZip', Zip) {
+    group = 'distribution'
+    description = 'Makes the plugin, not signed yet: see tools/plugin/sign.sh.'
+    archiveFileName = "hokorobi-plugin-${version}.zip"
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from pluginConfig
+    from(rootProject.files('README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY.md'))
+    into('lib') {
+        from libraries
+        rename plain
+    }
+    into('console/webapps') { from tasks.named('war') }
+    filePermissions { unix('rw-r--r--') }
+    dirPermissions { unix('rwxr-xr-x') }
+}
+
+assemble.dependsOn 'pluginZip'
+
+// i2p.jar signs the plugin
+tasks.register('signingLibrary', Copy) {
+    from configurations.router
+    include "i2p-${i2pVersion}.jar"
+    rename { 'i2p.jar' }
+    into layout.buildDirectory.dir('signing')
+}

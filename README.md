@@ -15,7 +15,7 @@ Hokorobi is written in Java and reaches the Tor network through
 [Orchid](https://github.com/mhatta/Orchid): there is no `tor` to install.  For
 I2P sites it uses an I2P router that is running.
 
-**Status: experimental (0.5.0).**  Expect false alarms and gaps.
+**Status: experimental (0.6.0).**  Expect false alarms and gaps.
 
 ## It is for the services you run
 
@@ -114,6 +114,45 @@ made for this scan.
   is not looked at, and the report says so.
 - Other ports are not tried: most tunnels answer at all of them with the site itself.
 - `compare` does not take I2P sites yet.
+
+### In the router console
+
+Java I2P can have Hokorobi as a plugin: a page in its console lists the
+router's own sites, and a button checks all of them.  It needs no token, as the
+keys of the sites are there, and no SAM bridge.
+
+The plugin needs I2P 2.11.0 or later, run by Java 17 or later, and is not for i2pd.
+A router installs only what someone it knows has signed, so first:
+
+1. Download `hokorobi_at_mail.i2p.crt` and `hokorobi.su3` from the
+   [release](https://github.com/mhatta/hokorobi/releases), and
+   [check](#checking-a-release) them.
+2. Put the certificate into `certificates/plugin/` in the router's directory; make the
+   directories if they are missing.
+
+   | | |
+   |---|---|
+   | Linux | `~/.i2p` |
+   | Debian and Ubuntu, as a service | `/var/lib/i2p/i2p-config` |
+   | Windows | `%LOCALAPPDATA%\I2P` |
+   | macOS | `~/Library/Application Support/i2p` |
+
+3. In the console, install `hokorobi.su3` from the file, under "Plugins" in the
+   settings.  The page is then at <http://127.0.0.1:7657/hokorobi/>.
+
+- Each site is visited through tunnels and under an address of its own, so
+  that the servers cannot tell that one visitor came to all of them.  The limits of
+  the tunnel count, as [above](#an-i2p-site).
+- The public addresses of this machine, and those that the router knows of itself,
+  are looked for in every page as if they were in `--secrets-file`.
+- "Check the settings of this router" is `hokorobi audit`, as the user that the
+  router runs as.  That cannot read all; the page says what.  There is none
+  on Windows.
+- The last report of each site is in `plugins/hokorobi/reports/`, and what is
+  found again is marked.  Whoever may open the console can read them, and
+  start a check: give the console a password if others use the machine.
+- An update takes effect when the router is started again; the console says
+  so, after "Install failed".
 
 ### From cron
 
@@ -330,8 +369,9 @@ the onion address, but treat it as something to keep to yourself.
 - The search for copies of keys stops at 500,000 files in each place.  The
   report then says so, and the exit status is 3 rather than 0.
 - For I2P, tunnels for UDP, options that i2pd was given on its command line (but for the places of
-  its files), and the web server that comes with Java I2P (Jetty) are not looked at.  A plugin for the router is
-  planned.
+  its files), and the web server that comes with Java I2P (Jetty) are not looked at.
+- The plugin lists the tunnels of Java I2P that lead to web sites ("HTTP server", "Standard server" and
+  bidirectional ones), not those for IRC and UDP.
 
 ## Modules
 
@@ -339,6 +379,7 @@ the onion address, but treat it as something to keep to yourself.
   to one target.
 - `hokorobi-audit`: the look at a server from the inside.  No network.
 - `hokorobi-i2p`: the way to I2P sites, over the SAM bridge of a router.
+- `hokorobi-plugin`: the page in the router console, and the way from inside of the router.
 - `hokorobi-tor`: the way to onion services, and the command.
 
 ## Tests
@@ -365,7 +406,7 @@ How to make a release: [doc/RELEASING.md](doc/RELEASING.md).
 which also signs the tags of Hokorobi and Orchid.
 
 ```
-gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS
 ```
 
 ## Licence

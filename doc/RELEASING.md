@@ -1,8 +1,8 @@
 # Releasing Hokorobi
 
-A release is a signed tag and, on GitHub, `hokorobi-VERSION.zip` with
-`SHA256SUMS` and its signature.  Nothing goes to Maven Central.  The examples
-are for 0.5.0.
+A release is a signed tag and, on GitHub, `hokorobi-VERSION.zip`, the plugin
+`hokorobi.su3` with its certificate, and `SHA256SUMS` with its signature.  Nothing goes to Maven Central.  The examples
+are for 0.6.0.
 
 Make a release only when all three hold:
 
@@ -49,7 +49,7 @@ Make a release only when all three hold:
    ```sh
    grep -n "version = \|orchidVersion = \|jsoupVersion = " build.gradle
    head -5 CHANGELOG.md
-   git commit -am "Release 0.5.0"
+   git commit -am "Release 0.6.0"
    ```
 
 3. **CI.**  It runs on pushes to `master`, not on tags: push first, and tag
@@ -68,13 +68,23 @@ Make a release only when all three hold:
    git clone git@github.com:mhatta/hokorobi.git /tmp/hokorobi-release
    cd /tmp/hokorobi-release
    ./gradlew build :hokorobi-tor:distZip
-   unzip -l hokorobi-tor/build/distributions/hokorobi-0.5.0.zip
+   unzip -l hokorobi-tor/build/distributions/hokorobi-0.6.0.zip
    ```
 
    It holds `bin/`, seven jars in `lib/` (`hokorobi-core`, `hokorobi-audit`,
    `hokorobi-i2p`, `hokorobi-tor`, `orchid`, `orchid-pow`, `jsoup`), and the README, changelog and licences.
 
-5. **Live test**, below.
+5. **Build and sign the plugin**, in the same clone:
+
+   ```sh
+   ./gradlew :hokorobi-plugin:pluginZip
+   tools/plugin/sign.sh sign hokorobi-plugin/build/distributions/hokorobi-plugin-0.6.0.zip hokorobi.su3
+   ```
+
+   It asks for the password of the plugin's key, which is made once, see
+   [below](#the-key-of-the-plugin).
+
+6. **Live test**, below, and that of the plugin.
 
 If anything fails, repair it on `master` and start again from step 3.  No tag
 has been made yet, so there is nothing to undo.
@@ -90,7 +100,7 @@ tools/live-test.sh --address-file /tmp/address --webroot server:/var/www/site --
     --access-log /var/log/apache2/access.log --secrets-file secrets --bridges-file bridges \
     --clearnet www.example.org --clearnet-webroot server:/var/www/clearnet \
     --i2p youraddress.b32.i2p --i2p-webroot server:/var/www/i2p \
-    hokorobi-tor/build/distributions/hokorobi-0.5.0.zip
+    hokorobi-tor/build/distributions/hokorobi-0.6.0.zip
 ```
 
 Without `server:` the site is on this machine.  `--sudo` is needed only if you
@@ -104,8 +114,8 @@ the rest.
 By hand, it is this:
 
 ```sh
-unzip -d /tmp/hokorobi-live hokorobi-tor/build/distributions/hokorobi-0.5.0.zip
-cd /tmp/hokorobi-live/hokorobi-0.5.0
+unzip -d /tmp/hokorobi-live hokorobi-tor/build/distributions/hokorobi-0.6.0.zip
+cd /tmp/hokorobi-live/hokorobi-0.6.0
 bin/hokorobi --version
 ```
 
@@ -126,6 +136,21 @@ bin/hokorobi --version
 | 13 | `compare` the service with a clearnet site of yours, both with their token | a report; what it finds is true |
 | 14 | with an I2P router that has its SAM bridge running: `scan` an I2P site of yours, with its token | a report; "Not checked" has nothing unexpected |
 
+### The plugin
+
+With a Java I2P router that has a site of yours, and `hokorobi.su3` as it will be
+published:
+
+| | Do | Expect |
+|---|---|---|
+| 1 | install it without its certificate | refused |
+| 2 | put `hokorobi_at_mail.i2p.crt` in place and install it | "installed and started", and a page at `/hokorobi/` that lists your sites |
+| 3 | "Check all sites" | a report for each; what it finds is true |
+| 4 | "Check all sites" again | what was there before is marked "found before" |
+| 5 | "Stop" while it checks | the check ends within seconds |
+| 6 | "Check the settings of this router" | a report; what it finds is true |
+| 7 | with the release before installed: install this one, and start the router again | the console shows the new version, and the reports are still there |
+
 Note the date, the tor version of the service and anything odd in the notes
 of the release.
 
@@ -134,12 +159,14 @@ of the release.
 ```sh
 cd /tmp/hokorobi-release
 test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/master | cut -f1)" && echo same
-git tag -s v0.5.0 -m "Hokorobi 0.5.0"
-git tag -v v0.5.0
-git push origin v0.5.0
+git tag -s v0.6.0 -m "Hokorobi 0.6.0"
+git tag -v v0.6.0
+git push origin v0.6.0
 
-cd hokorobi-tor/build/distributions
-sha256sum hokorobi-0.5.0.zip > SHA256SUMS
+mkdir /tmp/hokorobi-files
+cp hokorobi-tor/build/distributions/hokorobi-0.6.0.zip hokorobi.su3 ~/.i2p-plugin-keys/hokorobi_at_mail.i2p.crt /tmp/hokorobi-files
+cd /tmp/hokorobi-files
+sha256sum hokorobi-0.6.0.zip hokorobi.su3 hokorobi_at_mail.i2p.crt > SHA256SUMS
 gpg --local-user 643CD2E8DDCB00F8F158121BDDAE12626E141035 --armor --detach-sign SHA256SUMS
 ```
 
@@ -149,10 +176,14 @@ changes, change it there too, in a commit that the old key signs.  The clone doe
 asks who you are, set `user.name`, `user.email` and `user.signingkey` in it.  Then write the notes from the changelog and publish:
 
 ```sh
-gh release create v0.5.0 --repo mhatta/hokorobi --verify-tag \
-    --title "Hokorobi 0.5.0" --notes-file NOTES.md \
-    hokorobi-0.5.0.zip SHA256SUMS SHA256SUMS.asc
+gh release create v0.6.0 --repo mhatta/hokorobi --verify-tag \
+    --title "Hokorobi 0.6.0" --notes-file NOTES.md \
+    hokorobi-0.6.0.zip hokorobi.su3 hokorobi_at_mail.i2p.crt SHA256SUMS SHA256SUMS.asc
 ```
+
+Routers look for updates of the plugin at the address in
+`hokorobi-plugin/src/plugin/plugin.config` (`updateURL.su3`): copy `hokorobi.su3` there
+as well.
 
 Add `--prerelease` as long as Hokorobi is experimental, if it should not be
 shown as the latest stable release.
@@ -167,14 +198,34 @@ shown as the latest stable release.
 
 2. On `master`, set `version` in `build.gradle` to the next one and open a new
    section `(unreleased)` in `CHANGELOG.md`.
-3. Delete `/tmp/hokorobi-release` and `/tmp/hokorobi-live`, and the token from
+3. Delete `/tmp/hokorobi-release`, `/tmp/hokorobi-live` and `/tmp/hokorobi-files`, and the token from
    the site.
+
+## The key of the plugin
+
+Routers know the plugin by its signer, `hokorobi@mail.i2p`, and take updates
+from no other key.  It is for this plugin only, and is made once, on a machine
+of yours:
+
+```sh
+tools/plugin/sign.sh keygen
+```
+
+This writes two files to `~/.i2p-plugin-keys`: `hokorobi_at_mail.i2p.ks`, the
+secret key, and `hokorobi_at_mail.i2p.crt`, the certificate.  Keep a copy of the
+first, and its password, away from the machine: without them, everyone who
+has the plugin must delete it and trust a new certificate.  Neither belongs
+into the repository.
+
+It prints the fingerprint of the certificate.  Put that into the README beside
+that of the OpenPGP key, and on <https://www.mhatta.org/>: whoever could replace the files of
+a release could replace its certificate too.
 
 ## If a release is bad
 
 Never move or reuse a published tag.  Say what is wrong at the top of the
 release's notes, mark the release as a pre-release, and publish the next patch
-version (0.4.1).
+version (0.6.1).
 
 ## Reproducible builds
 
@@ -183,9 +234,19 @@ JDK version (17):
 
 ```sh
 git clone https://github.com/mhatta/hokorobi && cd hokorobi
-git checkout v0.5.0
+git checkout v0.6.0
 ./gradlew :hokorobi-tor:distZip
-sha256sum hokorobi-tor/build/distributions/hokorobi-0.5.0.zip
+sha256sum hokorobi-tor/build/distributions/hokorobi-0.6.0.zip
+```
+
+The same goes for `./gradlew :hokorobi-plugin:pluginZip`, and what is signed
+is that file as it is:
+
+```sh
+i2p=hokorobi-plugin/build/signing/i2p.jar
+./gradlew :hokorobi-plugin:signingLibrary
+java -cp $i2p net.i2p.crypto.SU3File extract -k hokorobi_at_mail.i2p.crt hokorobi.su3 signed.zip
+cmp signed.zip hokorobi-plugin/build/distributions/hokorobi-plugin-0.6.0.zip
 ```
 
 This does not hold for 0.1.0, whose archives were compressed: the result
@@ -202,6 +263,9 @@ build stops at any other file.  For a new version of one:
    (Maven Central has a `.sha256` or `.sha1` beside each file), and make sure
    that no copy in `~/.m2` was used.
 3. Remove the old entries.
+
+Those of I2P and the servlet API are only compiled against: every router has
+its own.  `i2pVersion` is the oldest that the plugin runs in.
 
 To try an Orchid that is not published, use `-PorchidDir=../Orchid`, which
 needs no hash.

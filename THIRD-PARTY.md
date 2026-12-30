@@ -1,5 +1,7 @@
 # Libraries in the release
 
+The plugin for I2P routers has jsoup only.
+
 Each is an unchanged jar in `lib/`, with its licence in its `META-INF`.
 
 | Library | Licence | Source |

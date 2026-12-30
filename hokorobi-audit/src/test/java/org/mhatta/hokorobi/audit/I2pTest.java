@@ -178,6 +178,27 @@ public class I2pTest {
         assertFalse(TextReport.of(r), TextReport.of(r).contains("sixty"));
     }
 
+    /* In ~/.i2p, where copies are looked for */
+    @Test
+    public void theBackupThatTheRouterMakes() throws IOException {
+        final String dir = "/home/a/.i2p";
+        final String backup = dir + "/i2ptunnel-keyBackup/abcdef.b32.i2p-1700000000000.dat";
+        file(dir + "/i2ptunnel.config.d/00-site-i2ptunnel.config", "name=site\ntype=httpserver\ntargetHost=127.0.0.1\ntargetPort=8080\nprivKeyFile=eepsite/k.dat\n");
+        file(dir + "/eepsite/k.dat", KEY);
+        file(backup, KEY);
+        mode(dir + "/eepsite/k.dat", "rw-------");
+        mode(backup, "rw-------");
+        assertFalse(ids(audit(dir)), ids(audit(dir)).contains("key.copy"));
+        for (Path p = root.resolve(backup.substring(1)).getParent(); !p.equals(root.getParent()); p = p.getParent()) {
+            Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        mode(backup, "rw-r--r--");
+        assertTrue(ids(audit(dir)), ids(audit(dir)).contains("MEDIUM key.copy"));
+        mode(backup, "rw-------");
+        file("/home/b/i2ptunnel-keyBackup/k.dat", KEY);
+        assertTrue(ids(audit(dir)), ids(audit(dir)).contains("MEDIUM key.copy"));
+    }
+
     @Test
     public void theOldFileAndTunnelsThatWereNeverUsed() throws IOException {
         final Path dir = root.resolve("var/lib/i2p/i2p-config/i2ptunnel.config.d");

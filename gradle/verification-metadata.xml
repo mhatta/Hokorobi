@@ -13,9 +13,24 @@
       </trusted-artifacts>
    </configuration>
    <components>
+      <component group="javax.servlet" name="javax.servlet-api" version="4.0.1">
+         <artifact name="javax.servlet-api-4.0.1.jar">
+            <sha256 value="83a03dd877d3674576f0da7b90755c8524af099ccf0607fc61aa971535ad7c60" origin="Maven Central, compared with its .sha1; only compiled against, not in a release"/>
+         </artifact>
+      </component>
       <component group="junit" name="junit" version="4.13.2">
          <artifact name="junit-4.13.2.jar">
             <sha256 value="8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3" origin="the file in the distribution of Gradle 8.14.3"/>
+         </artifact>
+      </component>
+      <component group="net.i2p" name="i2p" version="2.11.0">
+         <artifact name="i2p-2.11.0.jar">
+            <sha256 value="025bc7893d11f3b4b36f244e610c022f921b6b04ac949404063ac5393d1c06a7" origin="Maven Central, compared with its .sha1; only compiled against, not in a release"/>
+         </artifact>
+      </component>
+      <component group="net.i2p.client" name="mstreaming" version="2.11.0">
+         <artifact name="mstreaming-2.11.0.jar">
+            <sha256 value="94d335e6cb92f5782f5807f110f43840856378113063e256483a5e489fa3570d" origin="Maven Central, compared with its .sha1; only compiled against, not in a release"/>
          </artifact>
       </component>
       <component group="org.hamcrest" name="hamcrest-core" version="1.3">

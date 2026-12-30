@@ -5,5 +5,6 @@ build/
 out/
 
 *.class
+*.su3
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
