@@ -7,7 +7,7 @@
 //   hokorobi-plugin a page in the console of an I2P router; without hokorobi-tor
 
 ext {
-    orchidVersion = '3.6.0'
+    orchidVersion = '3.6.1'
     jsoupVersion = '1.24.1'
     // The oldest that the plugin runs in: plugin.config says the same
     i2pVersion = '2.11.0'

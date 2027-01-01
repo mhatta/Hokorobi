@@ -46,6 +46,9 @@ Changed:
 
 - The audit no longer reports the copies that Java I2P keeps of its keys in
   `i2ptunnel-keyBackup`, unless other users can read them (`key.copy`).
+- Uses Orchid 3.6.1.  `hokorobi compare` no longer waits for the whole timeout
+  where the clearnet site has a closed port, and a machine that was asleep or
+  offline for some hours gets on with the network state that it has.
 
 ## 0.4.0 (2026-12-29)
 
