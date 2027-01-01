@@ -190,6 +190,152 @@ public class ScannerTest {
     }
 
     @Test
+    public void aSiteMayHaveAnotherNameInItsNetwork() throws Exception {
+        final String other = "b".repeat(56) + ".onion";
+        try (TestSite s = new TestSite(0)) {
+            for (String to : List.of("http://shop.i2p/", "https://" + other + "/x", "http://www." + other + "/")) {
+                s.raw("/", "HTTP/1.1 301 Moved\r\nLocation: " + to + "\r\nContent-Length: 0\r\n\r\n");
+                final Report r = scan(s, Options.defaults());
+                assertFalse(to, r.isComplete());
+                assertTrue(r.notChecked().toString(), r.notChecked().toString().contains("it sends visitors to " + to + ", which was not read"));
+            }
+            s.html("/", "<title>x</title><meta http-equiv=refresh content='0; url=http://shop.i2p/'>");
+            assertFalse(scan(s, Options.defaults()).isComplete());
+            // A link is no move, and the clearnet is a finding
+            s.html("/", "<title>x</title><a href='http://shop.i2p/'>a shop</a>");
+            assertTrue(scan(s, Options.defaults()).isComplete());
+            s.raw("/", "HTTP/1.1 301 Moved\r\nLocation: http://shop.example.com/\r\nContent-Length: 0\r\n\r\n");
+            final Report r = scan(s, Options.defaults());
+            assertTrue(r.notChecked().toString(), r.isComplete() && ids(r).contains("web.clearnet-redirect"));
+        }
+    }
+
+    /** As over I2P: each port may answer, and connections are kept. */
+    private static Transport tunnel(TestSite site, Transport.ConnectFailure.Kind https) {
+        final Transport t = new LoopbackTransport("127.0.0.1");
+        return new Transport() {
+            @Override
+            public String host() {
+                return "example.i2p";
+            }
+
+            @Override
+            public boolean hasPorts() {
+                return false;
+            }
+
+            @Override
+            public boolean answersAtEveryPort() {
+                return true;
+            }
+
+            @Override
+            public boolean keepsConnections() {
+                return true;
+            }
+
+            @Override
+            public java.net.Socket connect(int port, Channel channel, int timeoutMillis) throws java.io.IOException {
+                if (port == 443) {
+                    throw new ConnectFailure(https, "not now", null);
+                }
+                return t.connect(site.port(), channel, timeoutMillis);
+            }
+        };
+    }
+
+    @Test(timeout = 30_000)
+    public void theTimeIsUpOverAKeptConnectionToo() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<title>x</title>-----BEGIN OPENSSH PRIVATE KEY-----").slow(200);
+            final Scanner scanner = new Scanner(tunnel(s, Transport.ConnectFailure.Kind.CLOSED), Options.defaults(), x -> { }, 2000);
+            final Report r = new Report("x");
+            final List<HttpClient> webs = scanner.findWebs(r);
+            final long start = System.nanoTime();
+            scanner.scan(webs, r);
+            scanner.also("the tunnel", webs, (http, report) -> {
+                try {
+                    http.get("/", 100);
+                } catch (java.io.IOException e) {
+                    throw new AssertionError(e);
+                }
+            }, r);
+            assertTrue((System.nanoTime() - start) / 1_000_000 + " ms", System.nanoTime() - start < 4_000_000_000L);
+            // All that there was time for is told, and that there was no more
+            assertEquals(Set.of("web.private-key"), ids(r));
+            assertFalse(r.isComplete());
+            final String n = r.notChecked().toString();
+            assertTrue(n, n.contains("the rest: the scan took longer") && n.contains("the tunnel: the scan took longer"));
+            // Nor may an answer that is under way take longer
+            s.slow(60_000);
+            final Scanner second = new Scanner(tunnel(s, Transport.ConnectFailure.Kind.CLOSED), Options.defaults(), x -> { }, 2000);
+            final long again = System.nanoTime();
+            try {
+                second.scan(second.findWebs(new Report("x")), new Report("x"));
+                org.junit.Assert.fail("a report on nothing");
+            } catch (java.io.IOException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("took longer"));
+            }
+            assertTrue(System.nanoTime() - again < 6_000_000_000L);
+        }
+    }
+
+    @Test
+    public void aLastCheckThatFailsLeavesTheReport() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            final Scanner scanner = new Scanner(tunnel(s, Transport.ConnectFailure.Kind.CLOSED), Options.defaults(), x -> { });
+            final Report r = new Report("x");
+            scanner.also("the tunnel", scanner.findWebs(r), (http, report) -> {
+                throw new IllegalStateException();
+            }, r);
+            assertTrue(r.notChecked().toString(), r.notChecked().toString().contains("the tunnel of http://example.i2p/: it failed, which is a bug (IllegalStateException"));
+        }
+    }
+
+    @Test
+    public void aPortThatCannotBeReachedIsNotTakenForOneWithoutAServer() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<title>x</title>");
+            for (Transport.ConnectFailure.Kind k : List.of(Transport.ConnectFailure.Kind.CLOSED, Transport.ConnectFailure.Kind.UNREACHABLE)) {
+                final Report r = new Report("x");
+                assertEquals("[http]", new Scanner(tunnel(s, k), Options.defaults(), x -> { }).findWebs(r).stream().map(h -> h.base().getScheme()).toList().toString());
+                assertEquals(k == Transport.ConnectFailure.Kind.CLOSED, r.isComplete());
+                assertTrue(r.notChecked().toString(), r.notChecked().toString().contains(r.isComplete() ? "which is usual" : "port 443: not now"));
+            }
+        }
+    }
+
+    @Test
+    public void anAddressIsNotAPartOfAnother() {
+        final java.util.regex.Pattern p = Masker.patternAlone("52.2.0.1");
+        for (String s : List.of("152.2.0.1", "52.2.0.13", "152.2.0.13", "52.2.0.100")) {
+            assertFalse(s, p.matcher(s).find());
+        }
+        final Masker m = new Masker(List.of("52.2.0.1"));
+        for (String s : List.of("52.2.0.1", "http://52.2.0.1:80/", "x52.2.0.1x", "a=%3A52.2.0.1", "%2052.2.0.1", "\\x2052.2.0.1", "\\u002052.2.0.1", "%35%32.2.0.1",
+                "52.2.0.1.", "v1.52.2.0.1", "152.2.0.1 52.2.0.1")) {
+            assertTrue(s, p.matcher(s).find());
+            assertTrue(s, m.mask(s).contains("[entry 1 of your list]"));
+            assertFalse(s, m.mask(s).contains("2.2.0.1"));
+        }
+        // What is masked goes further
+        assertFalse(m.mask("7.52.2.0.110.0.0.1").contains("52.2.0.1"));
+        // Other strings are found anywhere, as before
+        assertTrue(Masker.patternAlone("1234").matcher("x012345").find());
+    }
+
+    @Test(timeout = 30_000)
+    public void noThreadStaysBehind() throws Exception {
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<title>x</title>");
+            scan(s, Options.defaults());
+        }
+        while (Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals("Hokorobi watchdog"))) {
+            Thread.sleep(200);
+        }
+    }
+
+    @Test
     public void whatWasLeftOutIsSaid() throws Exception {
         try (TestSite s = new TestSite(0)) {
             s.html("/", "<a href=/1>1</a><a href=/2>2</a><a href=/3>3</a>");

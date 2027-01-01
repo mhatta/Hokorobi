@@ -260,12 +260,7 @@ public final class Main {
                 r.notChecked("HTTPS, if the router is i2pd: its SAM bridge does not pass on which port is asked for, and the site's first tunnel answers");
             }
             scanner.scan(webs, r);
-            for (HttpClient http : webs) {
-                if (!http.isTls()) {
-                    progress("checking: the tunnel");
-                    TunnelCheck.check(http, r);
-                }
-            }
+            scanner.also("the tunnel", webs.stream().filter(h -> !h.isTls()).toList(), TunnelCheck::check, r);
             return r;
         }
     }

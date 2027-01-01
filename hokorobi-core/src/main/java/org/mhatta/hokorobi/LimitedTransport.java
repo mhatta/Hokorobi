@@ -60,10 +60,16 @@ final class LimitedTransport implements Transport {
     }
 
     private Socket connectOnce(int port, Channel channel, int timeoutMillis) throws IOException {
+        return transport.connect(port, channel, (int) timeLeft(timeoutMillis));
+    }
+
+    /** @throws TimeUp if there is none */
+    @Override
+    public long timeLeft(long millis) {
         final long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
         if (left <= 0) {
             throw new TimeUp();
         }
-        return transport.connect(port, channel, (int) Math.min(left, timeoutMillis));
+        return Math.min(left, millis);
     }
 }

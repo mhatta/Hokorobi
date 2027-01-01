@@ -6,6 +6,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import org.mhatta.hokorobi.check.Addresses;
@@ -110,6 +111,9 @@ public final class Scanner {
         } catch (LimitedTransport.TimeUp e) {
             throw new IOException(tooLong(), e);
         } catch (IOException e) {
+            if (e instanceof Transport.ConnectFailure f && f.kind() == Transport.ConnectFailure.Kind.UNREACHABLE) {
+                throw e; // nothing is known of the port
+            }
             report.notChecked("port 443: no HTTPS server answers there, which is usual");
             return false;
         }
@@ -224,6 +228,30 @@ public final class Scanner {
     }
 
     /**
+     * One more check of each web server, which belongs to the network and comes after {@link #scan}.
+     * It is within the scan's time, and what it cannot do takes nothing away from the report.
+     */
+    public void also(String what, List<HttpClient> webs, BiConsumer<HttpClient, Report> check, Report report) {
+        for (HttpClient http : webs) {
+            progress.accept("checking: " + what);
+            try {
+                check.accept(http, report);
+            } catch (LimitedTransport.TimeUp e) {
+                report.failed(what + ": " + tooLong());
+                return;
+            } catch (RuntimeException | StackOverflowError e) {
+                bug(what + " of " + http.base(), e, report);
+            }
+        }
+    }
+
+    private static void bug(String what, Throwable e, Report report) {
+        final StackTraceElement[] at = e.getStackTrace();
+        report.failed(what + ": it failed, which is a bug (" + e.getClass().getSimpleName()
+                + (at.length > 0 ? " at " + at[0].getFileName() + ":" + at[0].getLineNumber() : "") + ")");
+    }
+
+    /**
      * Reads a site for a {@link Comparison}, without the checks of a scan.
      *
      * @param sshPorts where to ask for SSH host keys
@@ -317,9 +345,7 @@ public final class Scanner {
                 up = e; // those that ask for nothing can still look at what was read
             } catch (RuntimeException | StackOverflowError e) {
                 // No site should be able to keep the others from being told what the other checks found
-                final StackTraceElement[] at = e.getStackTrace();
-                c.report().failed("the check " + check.getClass().getSimpleName() + " of " + c.site().http().base() + ": it failed, which is a bug ("
-                        + e.getClass().getSimpleName() + (at.length > 0 ? " at " + at[0].getFileName() + ":" + at[0].getLineNumber() : "") + ")");
+                bug("the check " + check.getClass().getSimpleName() + " of " + c.site().http().base(), e, c.report());
             }
         }
         if (up != null) {

@@ -46,6 +46,17 @@ Changed:
 
 - The audit no longer reports the copies that Java I2P keeps of its keys in
   `i2ptunnel-keyBackup`, unless other users can read them (`key.copy`).
+- A site whose front page sends visitors to another onion or I2P address is no
+  longer reported as complete: the report names the address, which was not
+  read, and the exit status is 3.
+
+Fixed:
+
+- An IPv4 address in `--secrets-file` is no longer found within a longer one:
+  192.0.2.1 is not in 192.0.2.10.
+
+Also:
+
 - Uses Orchid 3.6.1.  `hokorobi compare` no longer waits for the whole timeout
   where the clearnet site has a closed port, and a machine that was asleep or
   offline for some hours gets on with the network state that it has.

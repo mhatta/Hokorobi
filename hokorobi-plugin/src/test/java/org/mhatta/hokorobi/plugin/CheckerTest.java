@@ -84,6 +84,10 @@ public class CheckerTest {
     }
 
     private Checker checker(List<String> secrets, java.util.function.Function<Site, Way> ways) {
+        return checker(() -> secrets, ways);
+    }
+
+    private Checker checker(java.util.function.Supplier<List<String>> secrets, java.util.function.Function<Site, Way> ways) {
         checker = new Checker(reports(), folder.getRoot().toPath(), Path.of("/i2p"), secrets, ways);
         return checker;
     }
@@ -158,6 +162,49 @@ public class CheckerTest {
             assertTrue(page(a, b).contains("no &lt;tunnels&gt;"));
             assertTrue(checker.result(b.key()).report().complete());
             assertEquals(List.of(a.key() + ".json", b.key() + ".json"), files());
+        }
+    }
+
+    @Test
+    public void looksForTheAddressThatTheMachineHasNow() throws Exception {
+        final Site a = site('a');
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<title>x</title>this is 203.0.113.9");
+            final java.util.concurrent.atomic.AtomicReference<List<String>> now = new java.util.concurrent.atomic.AtomicReference<>(List.of("2001:db8::1"));
+            checker(now::get, x -> new LocalWay(x, s.port()));
+            checker.check(a);
+            done();
+            assertFalse(page(a).contains("own-secret"));
+            assertTrue(page(a), page(a).contains("public IPv4 address: the router does not know it"));
+            now.set(List.of("2001:db8::1", "203.0.113.9"));
+            checker.check(a);
+            done();
+            assertTrue(page(a).contains("own-secret") && !page(a).contains("the router does not know it"));
+        }
+    }
+
+    @Test
+    public void theFileOfTheLastReportCannotSpoilThisOne() throws Exception {
+        final Site a = site('a');
+        try (TestSite s = new TestSite(0)) {
+            s.html("/", "<title>x</title>this is 203.0.113.9");
+            checker(List.of("203.0.113.9"), x -> new LocalWay(x, s.port()));
+            Files.createDirectories(reports());
+            final Path f = reports().resolve(a.key() + ".json");
+            Files.write(f, new byte[] {(byte) 0xFF, (byte) 0xFE, 1});
+            checker.check(a);
+            done();
+            assertTrue(page(a), page(a).contains("own-secret") && page(a).contains("the last report cannot be read"));
+            checker.check(a);
+            done();
+            assertTrue(page(a), page(a).contains("found before") && !page(a).contains("the last report cannot be read"));
+            // A directory in its place: it can be neither read nor replaced
+            Files.delete(f);
+            Files.createDirectories(f.resolve("x"));
+            checker.check(a);
+            done();
+            assertNull(checker.result(a.key()).failure());
+            assertTrue(page(a), page(a).contains("own-secret") && page(a).contains("could not be kept in"));
         }
     }
 

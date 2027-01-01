@@ -97,6 +97,8 @@ hokorobi scan youraddress.b32.i2p
 
 A name such as `example.i2p` works too, if your router's address book has it.
 The token is for the address as you give it: use the same for both commands.
+Give the one that the site uses itself: if it sends visitors on from one to the
+other, the scan does not follow, and its exit status is 3.
 
 This needs an I2P router that is running, Java I2P or i2pd, with its SAM bridge.
 i2pd has that on by default; in Java I2P, start "SAM application bridge" among the
@@ -143,8 +145,12 @@ A router installs only what someone it knows has signed, so first:
 - Each site is visited through tunnels and under an address of its own, so
   that the servers cannot tell that one visitor came to all of them.  The limits of
   the tunnel count, as [above](#an-i2p-site).
-- The public addresses of this machine, and those that the router knows of itself,
-  are looked for in every page as if they were in `--secrets-file`.
+- The public addresses of this machine, and those that the router knows of itself at the
+  time of the check, are looked for in every page as if they were in `--secrets-file`.
+  A router that has just been installed may not know its own yet: the report then says so.
+- A site is asked for by the name in its tunnel's settings ("Website name"), or else
+  by its `.b32.i2p` address.  If it sends visitors to its name, give the tunnel that name: what
+  is at another address is not read, and the report says so.
 - "Check the settings of this router" is `hokorobi audit`, as the user that the
   router runs as.  That cannot read all; the page says what.  There is none
   on Windows.

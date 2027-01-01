@@ -189,7 +189,7 @@ public final class HttpClient {
         final Socket raw = last != null ? last.raw() : transport.connect(port, Transport.Channel.WEB, timeoutMillis);
         boolean open = false;
         // A TLS handshake is one more answer to wait for
-        try (Watchdog w = new Watchdog(raw, tls && last == null ? 2L * timeoutMillis : timeoutMillis)) {
+        try (Watchdog w = new Watchdog(raw, transport.timeLeft(tls && last == null ? 2L * timeoutMillis : timeoutMillis))) {
             try {
                 raw.setSoTimeout(timeoutMillis);
                 final Socket s = last != null ? last.socket() : tls ? Tls.wrap(raw, transport.host(), port, timeoutMillis) : raw;

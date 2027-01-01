@@ -2,9 +2,8 @@ package org.mhatta.hokorobi.http;
 
 import java.io.IOException;
 import java.net.Socket;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -13,11 +12,18 @@ import java.util.concurrent.TimeUnit;
  * connection for ever, above all during a TLS handshake.
  */
 public final class Watchdog implements AutoCloseable {
-    private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(r -> {
-        final Thread t = new Thread(r, "watchdog");
+    private static final ScheduledThreadPoolExecutor TIMER = new ScheduledThreadPoolExecutor(1, r -> {
+        final Thread t = new Thread(r, "Hokorobi watchdog");
         t.setDaemon(true);
         return t;
     });
+
+    static {
+        // In an I2P router, a thread that stays would keep all classes of a plugin that was stopped
+        TIMER.setRemoveOnCancelPolicy(true);
+        TIMER.setKeepAliveTime(5, TimeUnit.SECONDS);
+        TIMER.allowCoreThreadTimeOut(true);
+    }
 
     private final ScheduledFuture<?> task;
     private volatile boolean fired;

@@ -87,7 +87,7 @@ final class Crawler {
             if (r == null) {
                 continue;
             }
-            if (read == 1 && r.isRedirect() && !forwards) {
+            if (read == 1 && !forwards) {
                 noteMove(r);
             }
             if (read == 1 && r.status() >= 400) {
@@ -200,12 +200,30 @@ final class Crawler {
 
     /* To another of the target's own addresses: the crawl does not follow, and the report must not look complete */
     private void noteMove(Response r) {
-        final URI to = Links.location(r);
-        if (to == null) {
-            report.failed("the site itself: it redirects to what is no address");
-        } else if (site.isOwnHost(Hosts.of(to)) && pathIfOwn(to) == null) {
-            report.failed("the site itself: it redirects to " + to + "; scan that address");
+        final List<URI> all = new ArrayList<>(Links.refreshes(r));
+        if (r.isRedirect()) {
+            final URI to = Links.location(r);
+            if (to == null) {
+                report.failed("the site itself: it redirects to what is no address");
+                return;
+            }
+            all.add(to);
         }
+        for (URI to : all) {
+            final String host = Hosts.of(to);
+            if (site.isOwnHost(host)) {
+                if (r.isRedirect() && pathIfOwn(to) == null) {
+                    report.failed("the site itself: it redirects to " + to + "; scan that address");
+                }
+            } else if (host != null && isHidden(host)) {
+                // An I2P site has a name besides its address, and a service may have moved.  One of the clearnet is a finding
+                report.failed("the site itself: it sends visitors to " + to + ", which was not read; if that is this site too, scan it by that name");
+            }
+        }
+    }
+
+    private static boolean isHidden(String host) {
+        return Text.lower(host).endsWith(".onion") || Text.lower(host).endsWith(".i2p");
     }
 
     /* The path and query of an address of this very site, or null */

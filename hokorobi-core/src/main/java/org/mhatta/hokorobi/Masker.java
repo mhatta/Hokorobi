@@ -20,6 +20,14 @@ public final class Masker {
     private static final Pattern PARAMETER = Pattern.compile("(;[^=;/?#\\s]{1,200})=[^;/?#&\\s]+");
     private static final Pattern USER = Pattern.compile("(://)[^/@\\s]{1,300}@");
 
+    private static final Pattern IPV4 = Pattern.compile("\\d{1,3}(?:\\.\\d{1,3}){3}");
+    /*
+     * A digit before the address may still be the end of another character, as in %20192.0.2.1 or with
+     * the escapes of scripts.
+     */
+    private static final String NO_DIGIT_BEFORE = "(?:(?<!\\d)|(?<=%[0-9A-Fa-f]{2})|(?<=\\\\x[0-9A-Fa-f]{2})|(?<=\\\\u[0-9A-Fa-f]{4}))";
+    private static final String NO_DIGIT_AFTER = "(?!\\d)";
+
     private static final List<String> CHARSETS = List.of("UTF-8", "ISO-8859-1", "Shift_JIS", "EUC-JP", "ISO-2022-JP", "EUC-KR", "GB18030", "Big5");
 
     private record Entry(Pattern pattern, String name, int length) {}
@@ -59,6 +67,15 @@ public final class Masker {
             }
         }
         return Pattern.compile(String.join("|", v), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    }
+
+    /**
+     * The same, for what is to be told as a finding: 192.0.2.1 is not in 192.0.2.10.  What is masked
+     * goes by {@link #pattern} all the same: better one too many.
+     */
+    public static Pattern patternAlone(String secret) {
+        final Pattern p = pattern(secret);
+        return IPV4.matcher(secret).matches() ? Pattern.compile(NO_DIGIT_BEFORE + "(?:" + p.pattern() + ")" + NO_DIGIT_AFTER, p.flags()) : p;
     }
 
     String mask(String s) {

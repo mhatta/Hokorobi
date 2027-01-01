@@ -281,7 +281,7 @@ public class SamTransportTest {
             final List<HttpClient> webs = s.findWebs(r);
             assertEquals(1, webs.size());
             s.scan(webs, r);
-            TunnelCheck.check(webs.get(0), r);
+            s.also("the tunnel", webs, TunnelCheck::check, r);
         }
         return r;
     }

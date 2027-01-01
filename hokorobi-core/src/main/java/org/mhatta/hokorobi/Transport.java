@@ -37,6 +37,15 @@ public interface Transport {
     }
 
     /**
+     * How long an answer over a connection that is there may take, of the time that the caller would
+     * give it.  A scan that has to end asks here before each request: where connections are kept,
+     * {@link #connect} is not called again.
+     */
+    default long timeLeft(long millis) {
+        return millis;
+    }
+
+    /**
      * @throws ConnectFailure if the connection could not be made, and why
      */
     Socket connect(int port, Channel channel, int timeoutMillis) throws IOException;

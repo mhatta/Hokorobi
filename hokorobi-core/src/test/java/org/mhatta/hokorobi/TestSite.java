@@ -27,6 +27,7 @@ public final class TestSite implements AutoCloseable {
     private volatile byte[] otherHost;
     private volatile String ownHost;
     private volatile boolean repeating;
+    private volatile long delayMillis;
 
     public TestSite(int port) throws IOException {
         server = new ServerSocket(port, 50, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
@@ -60,6 +61,12 @@ public final class TestSite implements AutoCloseable {
     /** Error pages show the headers of the request from now on. */
     public TestSite repeatRequests() {
         repeating = true;
+        return this;
+    }
+
+    /** Each answer takes a while from now on. */
+    public TestSite slow(long millis) {
+        delayMillis = millis;
         return this;
     }
 
@@ -132,6 +139,11 @@ public final class TestSite implements AutoCloseable {
             if (a == null) {
                 a = answer("404 Not Found", "Content-Type: text/plain\r\n", "no".getBytes(StandardCharsets.US_ASCII));
             }
+        }
+        try {
+            Thread.sleep(delayMillis);
+        } catch (InterruptedException e) {
+            return false;
         }
         out.write(a);
         out.flush();

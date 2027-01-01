@@ -65,7 +65,7 @@ public final class Secrets implements Check {
             return;
         }
         for (int i = 0; i < secrets.size(); i++) {
-            if (Masker.pattern(secrets.get(i)).matcher(content).find()
+            if (Masker.patternAlone(secrets.get(i)).matcher(content).find()
                     || hasAddress(content, Hosts.ipv6(secrets.get(i)))) {
                 c.report().add(new org.mhatta.hokorobi.Finding("own-secret", Severity.HIGH,
                         "Something you listed as secret is shown", where, "entry " + (i + 1) + " of your list, " + place,

@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.mhatta.hokorobi.Known;
 import org.mhatta.hokorobi.Network;
@@ -54,7 +55,7 @@ final class Checker implements AutoCloseable {
     private final Path dir;
     private final Path root;
     private final Path configDir;
-    private final List<String> secrets;
+    private final Supplier<List<String>> secrets;
     private final Function<Site, Way> ways;
 
     /* All below is guarded by this */
@@ -71,13 +72,13 @@ final class Checker implements AutoCloseable {
      * @param dir       where to keep the reports
      * @param root      where the files of this machine are
      * @param configDir where the router's settings are, seen from there
-     * @param secrets   what no site may show, such as the address of this machine
+     * @param secrets   the public addresses of this machine, which no site may show; asked for at each check, as they change
      */
-    Checker(Path dir, Path root, Path configDir, List<String> secrets, Function<Site, Way> ways) {
+    Checker(Path dir, Path root, Path configDir, Supplier<List<String>> secrets, Function<Site, Way> ways) {
         this.dir = dir;
         this.root = root;
         this.configDir = configDir;
-        this.secrets = List.copyOf(secrets);
+        this.secrets = secrets;
         this.ways = ways;
     }
 
@@ -193,7 +194,7 @@ final class Checker implements AutoCloseable {
             try {
                 report = run(j);
             } catch (CheckException | IOException e) {
-                failure = e.getMessage();
+                failure = e.getMessage() != null ? e.getMessage() : e.toString();
             } catch (RuntimeException | LinkageError | OutOfMemoryError | StackOverflowError e) {
                 failure = "failed, which is a bug: " + e;
             }
@@ -207,20 +208,32 @@ final class Checker implements AutoCloseable {
 
     private SavedReport run(Job j) throws CheckException, IOException {
         final Report r = j.site() == null ? auditNow() : scan(j.site());
-        final String json = JsonReport.of(r, before(j.key()));
+        final Known before = before(j.key(), r);
+        String json = JsonReport.of(r, before);
         synchronized (this) {
             // What was cut short is not to be taken for a report
             if (!stopped) {
-                save(file(j.key()), json);
+                try {
+                    save(file(j.key()), json);
+                } catch (IOException e) {
+                    // What was found is worth more than the file
+                    r.notChecked("this report could not be kept in " + dir + " (" + e.getClass().getSimpleName()
+                            + "): it is gone when the router stops");
+                    json = JsonReport.of(r, before);
+                }
             }
         }
         return SavedReport.parse(json);
     }
 
-    private Known before(String key) throws IOException {
+    /* Whatever is wrong with the last report, this one is there */
+    private Known before(String key, Report r) {
         try {
             return new Known(Files.readString(file(key)), List.of());
-        } catch (NoSuchFileException | IllegalArgumentException e) {
+        } catch (NoSuchFileException e) {
+            return new Known();
+        } catch (IOException | IllegalArgumentException e) {
+            r.notChecked("what was found before: the last report cannot be read, and is replaced");
             return new Known();
         }
     }
@@ -258,11 +271,15 @@ final class Checker implements AutoCloseable {
                 open = way;
             }
             way.open();
+            final List<String> own = secrets.get();
             final Options d = Options.defaults();
             final Scanner scanner = new Scanner(way, new Options(d.maxPages(), d.maxFiles(), d.timeoutMillis(), d.maxMinutes(),
-                    List.of(), secrets), this::step);
-            final Report r = new Report(site.host(), secrets);
+                    List.of(), own), this::step);
+            final Report r = new Report(site.host(), own);
             r.setNetwork(Network.I2P);
+            if (own.stream().allMatch(a -> a.contains(":"))) {
+                r.notChecked("whether the site shows this machine's public IPv4 address: the router does not know it, or not yet");
+            }
             step("looking for web servers");
             final List<HttpClient> webs;
             try {
@@ -274,12 +291,7 @@ final class Checker implements AutoCloseable {
                 throw new CheckException("the site has no web server at port 80 or 443");
             }
             scanner.scan(new ArrayList<>(webs), r);
-            for (HttpClient http : webs) {
-                if (!http.isTls()) {
-                    step("checking: the tunnel");
-                    TunnelCheck.check(http, r);
-                }
-            }
+            scanner.also("the tunnel", webs.stream().filter(h -> !h.isTls()).toList(), TunnelCheck::check, r);
             return r;
         } finally {
             synchronized (this) {

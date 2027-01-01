@@ -78,7 +78,7 @@ public final class HokorobiServlet extends HttpServlet {
         final I2PAppContext context = I2PAppContext.getGlobalContext();
         configDir = context.getConfigDir().toPath().toAbsolutePath();
         checker = new Checker(configDir.resolve("plugins").resolve("hokorobi").resolve("reports"), Path.of("/"), configDir,
-                Addresses.known(context::getProperty), RouterWay::new);
+                () -> Addresses.known(context::getProperty), RouterWay::new);
         if (context.clientAppManager() != null) {
             app = new App(context.clientAppManager(), checker);
             app.startup();
