@@ -415,6 +415,17 @@ which also signs the tags of Hokorobi and Orchid.
 gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS
 ```
 
+The plugin for Java I2P is signed by `hokorobi@mail.i2p`, with a key of its own.  Before
+you put its certificate into the router, compare the SHA-256 fingerprint:
+
+```
+openssl x509 -in hokorobi_at_mail.i2p.crt -noout -fingerprint -sha256
+```
+
+```
+17:5C:80:0F:00:07:AC:18:EF:BD:AF:C5:E3:F7:E2:AB:A7:0F:27:83:BE:54:38:D5:8C:F0:ED:E7:B2:8E:94:C2
+```
+
 ## Licence
 
 BSD-3-Clause, see [LICENSE](LICENSE).  The libraries in the release are listed
