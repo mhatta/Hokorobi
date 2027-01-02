@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-01-02)
 
 Checks I2P sites as well, also from the console of an I2P router, and looks for
 more of the known leaks.  There was no release 0.5.0.
